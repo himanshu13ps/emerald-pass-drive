@@ -1,41 +1,82 @@
 import * as THREE from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { Car } from '../physics/car.ts'
 
-/** A grey-box car body; the real model arrives in block 4. */
+/**
+ * The Phoenix 455 '71 by Daniel Zhabotinsky (CC-BY 4.0, Sketchfab), prepared
+ * in Blender: car forward along -Z, ground at y = 0, origin midway between
+ * the axles, each wheel a separate node with its origin at the hub.
+ */
+const MODEL = 'phoenix455.glb'
+/** Hub height in the model (m). */
+const HUB_Y = 0.326
+
 export class CarMesh {
   readonly root = new THREE.Group()
+  private readonly body = new THREE.Group()
   private readonly wheels: THREE.Object3D[] = []
   private readonly car: Car
+  private brakeMat: THREE.MeshStandardMaterial | null = null
+  private reverseMat: THREE.MeshStandardMaterial | null = null
 
-  constructor(car: Car) {
+  private constructor(car: Car) {
     this.car = car
-    const [hx, , hz] = car.spec.halfExtents
-    const paint = new THREE.MeshPhysicalMaterial({ color: 0x0f6b5c, roughness: 0.35, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.08 })
-    const glass = new THREE.MeshPhysicalMaterial({ color: 0x111418, roughness: 0.05, metalness: 0.1 })
-    const lower = new THREE.Mesh(new THREE.BoxGeometry(hx * 2, 0.5, hz * 2), paint)
-    lower.position.y = 0.2
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(hx * 1.7, 0.42, hz * 1.05), glass)
-    cabin.position.set(0, 0.66, 0.15)
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(hx * 1.6, 0.06, hz * 0.85), paint)
-    roof.position.set(0, 0.9, 0.2)
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(hx * 1.7, 0.07, 0.04), new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xff2010, emissiveIntensity: 2.2 }))
-    tail.position.set(0, 0.32, hz + 0.01)
-    const head = new THREE.Mesh(new THREE.BoxGeometry(hx * 1.6, 0.06, 0.04), new THREE.MeshStandardMaterial({ color: 0xdddddd, emissive: 0xfff2d0, emissiveIntensity: 1.5 }))
-    head.position.set(0, 0.34, -hz - 0.01)
-    for (const m of [lower, cabin, roof]) { m.castShadow = true; m.receiveShadow = true }
-    this.root.add(lower, cabin, roof, tail, head)
+    this.root.add(this.body)
+  }
 
-    const r = car.spec.wheelRadius
-    const tyre = new THREE.MeshStandardMaterial({ color: 0x18181a, roughness: 0.9 })
-    const rim = new THREE.MeshStandardMaterial({ color: 0xb8bcc2, roughness: 0.3, metalness: 0.9 })
-    for (let i = 0; i < 4; i++) {
-      const w = new THREE.Group()
-      const t = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.24, 24).rotateZ(Math.PI / 2), tyre)
-      const h = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.62, r * 0.62, 0.25, 12).rotateZ(Math.PI / 2), rim)
-      t.castShadow = true
-      w.add(t, h)
-      this.wheels.push(w)
-      this.root.add(w)
+  static async create(car: Car): Promise<CarMesh> {
+    const mesh = new CarMesh(car)
+    const gltf = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/${MODEL}`)
+    mesh.build(gltf.scene)
+    return mesh
+  }
+
+  private build(scene: THREE.Object3D): void {
+    // Deep emerald paint under a clear coat.
+    const paint = new THREE.MeshPhysicalMaterial({
+      color: 0x0b3d2c, metalness: 0.55, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.06,
+    })
+    const wheelNodes: Record<string, THREE.Object3D> = {}
+    const parts: THREE.Object3D[] = []
+    scene.traverse((o) => {
+      if (/^wheel_(FL|FR|RL|RR)$/.test(o.name)) wheelNodes[o.name] = o
+    })
+    for (const child of [...scene.children]) parts.push(child)
+
+    for (const p of parts) {
+      const isWheel = p.name in wheelNodes
+      p.traverse((o) => {
+        const m = o as THREE.Mesh
+        if (!m.isMesh) return
+        m.castShadow = true
+        m.receiveShadow = true
+        const mat = m.material as THREE.MeshStandardMaterial
+        if (mat.name === 'Phoenix445_Bodymat') m.material = paint
+        else if (mat.transparent) {
+          mat.depthWrite = false
+          m.castShadow = false
+        }
+        if (p.name === 'brake_lights' || p.name === 'reverse_lights' || p.name === 'headlights') {
+          const lit = mat.clone()
+          if (p.name === 'brake_lights') { lit.emissive = new THREE.Color(0xff1a0a); this.brakeMat = lit }
+          if (p.name === 'reverse_lights') { lit.emissive = new THREE.Color(0xfff4e0); this.reverseMat = lit }
+          if (p.name === 'headlights') { lit.emissive = new THREE.Color(0xfff1d6); lit.emissiveIntensity = 0.6 }
+          if (p.name !== 'headlights') lit.emissiveIntensity = 0
+          m.material = lit
+        }
+      })
+      if (!isWheel) this.body.add(p)
+    }
+    // Wheels follow the physics: index order matches the controller (FL, FR, RL, RR).
+    for (const name of ['wheel_FL', 'wheel_FR', 'wheel_RL', 'wheel_RR']) {
+      const holder = new THREE.Group()
+      const w = wheelNodes[name]
+      if (w) {
+        w.position.set(0, 0, 0)
+        holder.add(w)
+      }
+      this.wheels.push(holder)
+      this.root.add(holder)
     }
   }
 
@@ -44,14 +85,21 @@ export class CarMesh {
     this.root.position.copy(pose.position)
     this.root.quaternion.copy(pose.quaternion)
     const c = this.car.controller
+    let hubY = 0
     for (let i = 0; i < 4; i++) {
       const cp = c.wheelChassisConnectionPointCs(i)!
       const len = c.wheelSuspensionLength(i) ?? this.car.spec.suspensionRest
       const w = this.wheels[i]
       w.position.set(cp.x, cp.y - len, cp.z)
+      hubY += (cp.y - len) / 4
       w.rotation.set(0, 0, 0)
       w.rotateY(c.wheelSteering(i) ?? 0)
       w.rotateX(c.wheelRotation(i) ?? 0)
     }
+    // The body sits on the average hub height, so it rides on its suspension.
+    this.body.position.y = hubY - HUB_Y
+    const st = this.car.state
+    if (this.brakeMat) this.brakeMat.emissiveIntensity = st.braking > 0.05 ? 3.5 : 0.25
+    if (this.reverseMat) this.reverseMat.emissiveIntensity = st.gear < 0 ? 2.5 : 0
   }
 }

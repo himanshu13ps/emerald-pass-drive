@@ -9,3 +9,10 @@
 
 All other models (rocks, rails, walls, signs, gantries) were made for
 this project in Blender; see `art/build_props.py`.
+
+## Car
+- "Phoenix 455 '71 - Low poly model" by Daniel Zhabotinsky, licensed under
+  CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+  Source: https://sketchfab.com/3d-models/phoenix-455-71-low-poly-model-955edc733c6d44fabc0ad7c246a15896
+  Changes: re-oriented and re-centred, wheels split out with hub origins,
+  textures resized and converted to WebP, new clear-coat paint in game.

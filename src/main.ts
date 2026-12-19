@@ -89,7 +89,7 @@ async function main() {
   scene.add(buildProps(road, near, new Map(props.flatMap((m) => [...m])), quality.rocks))
   const grass = quality.grass > 0 ? buildGrass(near, road.y[0], quality.grass) : null
   if (grass) scene.add(grass.group)
-  const carMesh = new CarMesh(car)
+  const carMesh = await CarMesh.create(car)
   scene.add(carMesh.root)
 
   const rig = new CameraRig(car, near)

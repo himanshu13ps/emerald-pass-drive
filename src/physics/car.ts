@@ -21,22 +21,23 @@ export interface CarSpec {
   maxSteer: number
 }
 
+/** Phoenix 455 '71: a heavy, torquey rear-drive coupe with a 4-speed box. */
 export const DEFAULT_CAR: CarSpec = {
-  mass: 1250,
-  halfExtents: [0.88, 0.32, 2.1],
-  wheelBase: 2.55,
-  track: 1.56,
-  wheelRadius: 0.32,
+  mass: 1620,
+  halfExtents: [0.92, 0.32, 2.3],
+  wheelBase: 2.74,
+  track: 1.71,
+  wheelRadius: 0.322,
   suspensionRest: 0.32,
   suspensionStiffness: 60,
-  torque: 300,
-  peakRpm: 4200,
-  redline: 6800,
-  idle: 900,
-  gears: [3.3, 2.1, 1.5, 1.15, 0.92],
-  finalDrive: 4.1,
-  brakeForce: 32,
-  maxSteer: 0.55,
+  torque: 470,
+  peakRpm: 3200,
+  redline: 5600,
+  idle: 750,
+  gears: [2.64, 1.75, 1.34, 1.0],
+  finalDrive: 3.55,
+  brakeForce: 38,
+  maxSteer: 0.52,
 }
 
 export interface CarInput {
@@ -51,6 +52,8 @@ export interface CarState {
   rpm: number
   gear: number // 1-based, -1 reverse, 0 neutral
   wheelContact: boolean[]
+  /** Brake pedal after lag, 0..1, for the brake lights. */
+  braking: number
 }
 
 // Lateral grip builds more gently than Rapier's default: less twitchy turn-in.
@@ -63,7 +66,7 @@ export class Car {
   readonly body: RAPIER.RigidBody
   readonly controller: RAPIER.DynamicRayCastVehicleController
   readonly spec: CarSpec
-  state: CarState = { speed: 0, rpm: 900, gear: 1, wheelContact: [false, false, false, false] }
+  state: CarState = { speed: 0, rpm: 900, gear: 1, wheelContact: [false, false, false, false], braking: 0 }
   private steerNow = 0
   private shiftTimer = 0
   /** Throttle and brake after engine and hydraulic lag. */
@@ -214,6 +217,7 @@ export class Car {
 
     c.updateVehicle(dt)
     st.speed = speed
+    st.braking = st.gear < 0 ? 0 : input.brake
     for (let i = 0; i < 4; i++) st.wheelContact[i] = c.wheelIsInContact(i)
   }
 }
