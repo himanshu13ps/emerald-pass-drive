@@ -47,10 +47,13 @@ export class Input {
     // Keyboards are digital: ramp toward the target so inputs feel analogue.
     const ramp = (v: number, t: number, up: number, down: number) =>
       v + Math.max(-down * dt, Math.min(up * dt, t - v))
+    // Steering winds on slowly (full lock after about a second of holding)
+    // and unwinds quicker; a curve keeps short taps as small corrections.
     const back = steerTarget === 0 || Math.sign(steerTarget) !== Math.sign(this.steer)
-    this.steer = ramp(this.steer, steerTarget, back ? 6 : 3, back ? 6 : 3)
+    this.steer = ramp(this.steer, steerTarget, back ? 4 : 1.1, back ? 4 : 1.1)
     this.throttle = ramp(this.throttle, thr, 4, 8)
     this.brake = ramp(this.brake, brk, 5, 10)
-    return { steer: this.steer, throttle: this.throttle, brake: this.brake, handbrake: hand }
+    const steer = Math.sign(this.steer) * Math.abs(this.steer) ** 1.6
+    return { steer, throttle: this.throttle, brake: this.brake, handbrake: hand }
   }
 }

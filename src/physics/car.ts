@@ -157,7 +157,7 @@ export class Car {
     const kmh = Math.abs(speed) * 3.6
 
     // Steering: smoothed and reduced with speed, so keyboard input is drivable.
-    const steerLimit = s.maxSteer / (1 + kmh / 45)
+    const steerLimit = s.maxSteer / (1 + kmh / 30)
     const target = -input.steer * steerLimit
     // The steering rack turns slower as speed rises, like a heavier wheel.
     const rate = (1.5 / (1 + kmh / 90)) * dt

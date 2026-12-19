@@ -11,7 +11,25 @@ import { Simplex2, mulberry32, smoothstep } from '../world/noise.ts'
  * travelling wind.
  */
 
-const TILE = 96
+/**
+ * Two rings of grass. The near ring is small, dense and detailed; the far
+ * ring is wide with a few single-segment blades per clump. Both are centred
+ * ahead of the camera, since grass behind it is never seen.
+ */
+interface Tier {
+  tile: number
+  blades: number
+  segs: number
+  /** Fade in from this radius to the next (m); 0, 0 for no inner hole. */
+  inner: [number, number]
+  /** Fade out between these radii (m). */
+  outer: [number, number]
+  size: number
+  /** How far ahead of the camera the tile is centred (m). */
+  ahead: number
+}
+const NEAR: Tier = { tile: 44, blades: 12, segs: 3, inner: [0, 0], outer: [15, 21], size: 0.5, ahead: 7 }
+const FAR: Tier = { tile: 120, blades: 5, segs: 1, inner: [15, 21], outer: [42, 58], size: 0.55, ahead: 34 }
 
 /** Height in R, grass density in G, one texel per terrain grid point. */
 function fieldTexture(grid: TerrainGrid, startY: number): THREE.DataTexture {
@@ -45,12 +63,11 @@ function fieldTexture(grid: TerrainGrid, startY: number): THREE.DataTexture {
 }
 
 /** A clump of tapered blades, one unit tall, with a base-to-tip colour ramp. */
-function clumpGeometry(blades: number, seed: number, flower: boolean): THREE.InstancedBufferGeometry {
+function clumpGeometry(blades: number, seed: number, flower: boolean, segs: number): THREE.InstancedBufferGeometry {
   const rand = mulberry32(seed)
   const pos: number[] = []
   const col: number[] = []
   const idx: number[] = []
-  const segs = 3
   const base = new THREE.Color(0x2c3a12)
   const tip = new THREE.Color(0x7f9a3a)
   const c = new THREE.Color()
@@ -119,14 +136,16 @@ export function buildGrass(grid: TerrainGrid, startY: number, count: number): Gr
     uFieldOrigin: { value: new THREE.Vector2(grid.x0, grid.z0) },
     uFieldSpacing: { value: grid.spacing },
     uFieldSize: { value: new THREE.Vector2(grid.nx, grid.nz) },
+    uDir: { value: new THREE.Vector2(0, -1) },
     uCam: { value: new THREE.Vector2() },
     uTime: { value: 0 },
   }
   const group = new THREE.Group()
   group.name = 'grass'
 
-  const make = (n: number, seed: number, flower: boolean) => {
-    const geo = clumpGeometry(flower ? 3 : 14, seed, flower)
+  const make = (n: number, seed: number, flower: boolean, tier: Tier) => {
+    const TILE = tier.tile
+    const geo = clumpGeometry(flower ? 3 : tier.blades, seed, flower, tier.segs)
     const rand = mulberry32(seed + 1)
     const off = new Float32Array(n * 4)
     const tint = new Float32Array(n * 3)
@@ -156,6 +175,7 @@ uniform vec2 uFieldOrigin;
 uniform float uFieldSpacing;
 uniform vec2 uFieldSize;
 uniform vec2 uCam;
+uniform vec2 uDir;
 uniform float uTime;
 vec2 fieldAt(vec2 p) {
   vec2 g = clamp((p - uFieldOrigin) / uFieldSpacing, vec2(0.0), uFieldSize - 1.001);
@@ -172,12 +192,14 @@ vec2 fieldAt(vec2 p) {
   if (vColor.r < 0.0) vColor.rgb = aTint; else vColor.rgb *= aTint;
 #endif`)
         .replace('#include <begin_vertex>', `
-  // Wrap this instance into the tile centred on the camera.
-  vec2 wp = uCam + mod(aOffset.xy - uCam + ${(TILE / 2).toFixed(1)}, ${TILE.toFixed(1)}) - ${(TILE / 2).toFixed(1)};
+  // Wrap this instance into the tile centred just ahead of the camera.
+  vec2 center = uCam + uDir * ${tier.ahead.toFixed(1)};
+  vec2 wp = center + mod(aOffset.xy - center + ${(TILE / 2).toFixed(1)}, ${TILE.toFixed(1)}) - ${(TILE / 2).toFixed(1)};
   vec2 fld = fieldAt(wp);
   float dist = length(wp - uCam);
-  float keep = step(aOffset.w, fld.y) * (1.0 - smoothstep(${(TILE * 0.3).toFixed(1)}, ${(TILE * 0.49).toFixed(1)}, dist));
-  float scale = keep * (0.55 + 0.9 * fract(aOffset.w * 17.13)) * ${flower ? '0.7' : '0.5'};
+  float keep = step(aOffset.w, fld.y) * (1.0 - smoothstep(${tier.outer[0].toFixed(1)}, ${tier.outer[1].toFixed(1)}, dist));
+  ${tier.inner[1] > 0 ? `keep *= smoothstep(${tier.inner[0].toFixed(1)}, ${tier.inner[1].toFixed(1)}, dist);` : ''}
+  float scale = keep * (0.55 + 0.9 * fract(aOffset.w * 17.13)) * ${flower ? (tier.size * 1.4).toFixed(2) : tier.size.toFixed(2)};
   float ca = cos(aOffset.z), sa = sin(aOffset.z);
   vec3 transformed = vec3(ca * position.x - sa * position.z, position.y, sa * position.x + ca * position.z) * scale;
   // Wind: slow gusts rolling across the slope plus a quick flutter.
@@ -194,13 +216,20 @@ vec2 fieldAt(vec2 p) {
     mesh.castShadow = false
     group.add(mesh)
   }
-  make(count, 101, false)
-  make(Math.round(count * 0.12), 202, true)
+  // `count` is the near ring; the far ring is spread thinner over more ground.
+  make(count, 101, false, NEAR)
+  make(Math.round(count * 0.12), 202, true, NEAR)
+  make(Math.round(count * 1.6), 303, false, FAR)
+  make(Math.round(count * 0.15), 404, true, FAR)
 
+  const look = new THREE.Vector3()
   return {
     group,
     update(camera, time) {
       uniforms.uCam.value.set(camera.position.x, camera.position.z)
+      camera.getWorldDirection(look)
+      const len = Math.hypot(look.x, look.z) || 1
+      uniforms.uDir.value.set(look.x / len, look.z / len)
       uniforms.uTime.value = time
     },
   }
