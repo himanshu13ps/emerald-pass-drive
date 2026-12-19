@@ -50,8 +50,14 @@ export function buildTerrainMesh(
       idx[q++] = b; idx[q++] = c; idx[q++] = d
     }
   }
+  const uv = new Float32Array(nx * nz * 2)
+  for (let k = 0; k < nx * nz; k++) {
+    uv[k * 2] = pos[k * 3] / 7
+    uv[k * 2 + 1] = pos[k * 3 + 2] / 7
+  }
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
   geo.setIndex(new THREE.BufferAttribute(idx, 1))
   geo.computeVertexNormals()
 
@@ -85,9 +91,44 @@ export function buildTerrainMesh(
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
   geo.computeBoundingSphere()
 
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 })
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, map: detailTexture() })
   const mesh = new THREE.Mesh(geo, mat)
   mesh.receiveShadow = true
   mesh.castShadow = false
   return mesh
+}
+
+let detail: THREE.Texture | null = null
+
+/** Tiling ground detail (clumps and speckle), multiplied over the vertex colour. */
+function detailTexture(): THREE.Texture {
+  if (detail) return detail
+  const size = 256
+  const noise = new Simplex2(5)
+  const data = new Uint8Array(size * size * 4)
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      // Tileable: sample noise on a torus.
+      const a = (x / size) * Math.PI * 2
+      const b = (y / size) * Math.PI * 2
+      const nx = Math.cos(a) * 3, ny = Math.sin(a) * 3, nz = Math.cos(b) * 3, nw = Math.sin(b) * 3
+      const v = noise.fbm(nx + nz * 0.7, ny + nw * 0.7, 4) * 0.6 + noise.fbm(nx * 4 + nw, ny * 4 - nz, 2) * 0.4
+      const g = 205 + v * 50
+      const k = (y * size + x) * 4
+      data[k] = g * 0.98
+      data[k + 1] = g
+      data[k + 2] = g * 0.94
+      data[k + 3] = 255
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat)
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  tex.minFilter = THREE.LinearMipmapLinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.generateMipmaps = true
+  tex.anisotropy = 8
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.needsUpdate = true
+  detail = tex
+  return tex
 }

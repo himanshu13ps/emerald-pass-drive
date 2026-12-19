@@ -5,7 +5,7 @@
 import { Simplex2, smoothstep, lerp } from './noise.ts'
 import { type RoadSamples, ROAD_HALF_WIDTH, SHOULDER, LAKE_LEVEL } from './road.ts'
 
-export const LAKE = { cx: 400, cz: -800, rx: 88, rz: 150, depth: 9 }
+export const LAKE = { cx: 432, cz: -805, rx: 118, rz: 195, depth: 12 }
 
 /** Road bed sits this far below the road surface mesh. */
 const BED_DROP = 0.25

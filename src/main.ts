@@ -8,7 +8,10 @@ import { Autopilot, nearestSample } from './physics/autopilot.ts'
 import { buildTerrainMesh } from './render/terrainMesh.ts'
 import { buildRoadMesh } from './render/roadMesh.ts'
 import { buildTrees } from './render/vegetation.ts'
-import { setupEnvironment, buildLake } from './render/environment.ts'
+import { setupEnvironment, sunDirection, createSun, setupCsmMaterials } from './render/environment.ts'
+import { installHaze } from './render/haze.ts'
+import { createPost } from './render/post.ts'
+import { buildWater } from './render/water.ts'
 import { CarMesh } from './render/carMesh.ts'
 import { Input } from './game/input.ts'
 import { CameraRig } from './game/cameras.ts'
@@ -42,11 +45,15 @@ async function main() {
   addRoadCollider(world, road)
   const car = new Car(world)
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: params.has('shot') })
+  installHaze(sunDirection(), 0xf2b77a, 0x9fb3c9)
+  const renderer = new THREE.WebGLRenderer({
+    antialias: false, stencil: false, depth: true,
+    powerPreference: 'high-performance', preserveDrawingBuffer: params.has('shot'),
+  })
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
   renderer.setSize(innerWidth, innerHeight)
-  renderer.toneMapping = THREE.AgXToneMapping
-  renderer.toneMappingExposure = 1.05
+  // Tone mapping happens in the post-processing chain.
+  renderer.toneMapping = THREE.NoToneMapping
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
   document.body.prepend(renderer.domElement)
@@ -64,12 +71,17 @@ async function main() {
     depth: 30,
   }))
   scene.add(buildRoadMesh(road))
-  scene.add(buildLake())
+  const water = buildWater(light.sunDir, true)
+  scene.add(water)
   scene.add(buildTrees(near, road, params.has('lite') ? 3000 : 9000))
   const carMesh = new CarMesh(car)
   scene.add(carMesh.root)
 
   const rig = new CameraRig(car, near)
+  const quality = params.get('quality') === 'low' ? 'low' : 'high'
+  const post = createPost(renderer, scene, rig.camera, quality)
+  const sun = createSun(scene, rig.camera, light.sunDir, quality === 'high')
+  setupCsmMaterials(scene, sun)
   const input = new Input()
   let autopilot: Autopilot | null = params.has('autopilot') ? new Autopilot(road, 80) : null
   let roadIdx = 0
@@ -89,8 +101,10 @@ async function main() {
   }
   addEventListener('resize', () => {
     renderer.setSize(innerWidth, innerHeight)
+    post.setSize(innerWidth, innerHeight)
     rig.camera.aspect = innerWidth / innerHeight
     rig.camera.updateProjectionMatrix()
+    sun.updateFrustums()
   })
 
   status.remove()
@@ -101,6 +115,7 @@ async function main() {
   let fpsN = 0
   let fps = 0
 
+  let lastFov = rig.camera.fov
   const tick = (dt: number) => {
     acc += Math.min(dt, 0.1)
     while (acc >= STEP) {
@@ -115,8 +130,10 @@ async function main() {
     if (p.y < road.y[roadIdx] - 25) placeAt(roadIdx)
     carMesh.sync()
     rig.update(dt)
-    light.follow(new THREE.Vector3(p.x, p.y, p.z))
-    renderer.render(scene, rig.camera)
+    if (Math.abs(rig.camera.fov - lastFov) > 0.5) { sun.updateFrustums(); lastFov = rig.camera.fov }
+    sun.update()
+    water.material.uniforms.time.value += dt * 0.6
+    post.composer.render(dt)
   }
 
   const loop = () => {

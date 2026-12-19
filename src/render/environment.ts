@@ -1,18 +1,59 @@
 import * as THREE from 'three'
 import { Sky } from 'three/addons/objects/Sky.js'
-import { LAKE } from '../world/terrain.ts'
-import { LAKE_LEVEL } from '../world/road.ts'
+import { CSM } from 'three/addons/csm/CSM.js'
 
 export interface Lighting {
-  sun: THREE.DirectionalLight
   sunDir: THREE.Vector3
-  /** Keeps the shadow camera centred on a point (the car). */
-  follow(target: THREE.Vector3): void
+}
+
+export const SUN_COLOR = 0xff9f55
+export const SUN_INTENSITY = 5.2
+
+/**
+ * The sun, with cascaded shadow maps so long golden-hour shadows reach far
+ * from the car without losing detail close to it.
+ */
+export function createSun(scene: THREE.Scene, camera: THREE.PerspectiveCamera, sunDir: THREE.Vector3, high: boolean): CSM {
+  const csm = new CSM({
+    camera,
+    parent: scene,
+    cascades: high ? 4 : 3,
+    maxFar: 2200,
+    mode: 'practical',
+    shadowMapSize: high ? 4096 : 2048,
+    shadowBias: -0.00025,
+    lightDirection: sunDir.clone().negate(),
+    lightIntensity: SUN_INTENSITY,
+    lightNear: 1,
+    lightFar: 6000,
+    lightMargin: 600,
+  })
+  csm.fade = true
+  for (const l of csm.lights) {
+    l.color.set(SUN_COLOR)
+    l.shadow.normalBias = 0.5
+  }
+  return csm
+}
+
+/** Applies cascade shadows to every lit material in the scene. */
+export function setupCsmMaterials(scene: THREE.Object3D, csm: CSM): void {
+  const seen = new Set<THREE.Material>()
+  scene.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (!mesh.isMesh) return
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    for (const m of mats) {
+      if (seen.has(m)) continue
+      seen.add(m)
+      if ((m as THREE.MeshStandardMaterial).isMeshStandardMaterial) csm.setupMaterial(m)
+    }
+  })
 }
 
 /** Golden hour: the sun 7 degrees up, in the west-north-west. */
-export const SUN_ELEVATION = 7
-export const SUN_AZIMUTH = -68 // degrees from north (-z), negative toward west
+export const SUN_ELEVATION = 5
+export const SUN_AZIMUTH = -40 // degrees from north (-z), negative toward west
 
 export function sunDirection(): THREE.Vector3 {
   const el = THREE.MathUtils.degToRad(SUN_ELEVATION)
@@ -45,50 +86,15 @@ export function setupEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   }
   skyScene.add(skyCopy)
   scene.environment = pmrem.fromScene(skyScene, 0, 1, 50000).texture
-  scene.environmentIntensity = 0.55
+  scene.environmentIntensity = 0.38
 
   // Warm haze; thicker toward the sun is approximated by the fog colour.
-  scene.fog = new THREE.FogExp2(0xd8ad80, 0.00022)
+  // Base haze colour; the haze shader tints it toward the sun (see haze.ts).
+  scene.fog = new THREE.FogExp2(0xc9a98a, 0.00021)
 
-  const hemi = new THREE.HemisphereLight(0x9fb8d8, 0x4a4a2a, 0.35)
+  const hemi = new THREE.HemisphereLight(0x87a3d6, 0x3a4520, 0.32)
   scene.add(hemi)
 
-  const sun = new THREE.DirectionalLight(0xffc27a, 3.2)
-  sun.castShadow = true
-  sun.shadow.mapSize.set(4096, 4096)
-  const sc = sun.shadow.camera
-  sc.left = -110; sc.right = 110; sc.top = 110; sc.bottom = -110
-  sc.near = 10; sc.far = 1200
-  sun.shadow.bias = -0.0004
-  sun.shadow.normalBias = 0.6
-  scene.add(sun)
-  scene.add(sun.target)
-
-  const follow = (t: THREE.Vector3) => {
-    // Snap to a coarse grid to reduce shadow shimmer as the car moves.
-    const snap = 2
-    const cx = Math.round(t.x / snap) * snap
-    const cz = Math.round(t.z / snap) * snap
-    sun.target.position.set(cx, t.y, cz)
-    sun.position.copy(sun.target.position).addScaledVector(sunDir, 600)
-  }
-  return { sun, sunDir, follow }
+  return { sunDir }
 }
 
-export function buildLake(): THREE.Mesh {
-  const geo = new THREE.CircleGeometry(1, 96)
-  geo.rotateX(-Math.PI / 2)
-  geo.scale(LAKE.rx * 1.45, 1, LAKE.rz * 1.45)
-  const mat = new THREE.MeshPhysicalMaterial({
-    color: 0x1f5d5a,
-    roughness: 0.04,
-    metalness: 0,
-    envMapIntensity: 1.4,
-    transparent: true,
-    opacity: 0.92,
-  })
-  const mesh = new THREE.Mesh(geo, mat)
-  mesh.position.set(LAKE.cx, LAKE_LEVEL, LAKE.cz)
-  mesh.receiveShadow = true
-  return mesh
-}
