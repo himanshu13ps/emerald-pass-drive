@@ -2,13 +2,16 @@ import * as THREE from 'three'
 import { type TerrainGrid, TerrainModel, LAKE } from '../world/terrain.ts'
 import { type RoadSamples, LAKE_LEVEL, STRETCHES } from '../world/road.ts'
 import { Simplex2, mulberry32, smoothstep } from '../world/noise.ts'
+import { type Model, instance } from './models.ts'
+
+const KINDS = ['conifer_0', 'conifer_1', 'conifer_2', 'birch_0', 'birch_1']
 
 /**
- * Grey-box trees: instanced conifers and broadleaf trees, densest along the
+ * Instanced spruces and birches from the Blender models, densest along the
  * forest climb, scattered through the meadows, thinning out above the
- * treeline. Real tree models replace these in a later block.
+ * treeline.
  */
-export function buildTrees(grid: TerrainGrid, road: RoadSamples, count = 9000): THREE.Group {
+export function buildTrees(grid: TerrainGrid, road: RoadSamples, models: Map<string, Model>, count = 9000): THREE.Group {
   const group = new THREE.Group()
   const rand = mulberry32(7)
   const noise = new Simplex2(31)
@@ -16,16 +19,15 @@ export function buildTrees(grid: TerrainGrid, road: RoadSamples, count = 9000): 
   const forestTo = STRETCHES[2].from * road.length
   const startY = road.y[0]
 
-  const conifers: THREE.Matrix4[] = []
-  const broadleaf: THREE.Matrix4[] = []
-  const tint: THREE.Color[] = []
-  const tintB: THREE.Color[] = []
+  const lists: THREE.Matrix4[][] = KINDS.map(() => [])
+  const tints: THREE.Color[][] = KINDS.map(() => [])
+  let placed = 0
   const m = new THREE.Matrix4()
   const q = new THREE.Quaternion()
   const span = { x: (grid.nx - 1) * grid.spacing, z: (grid.nz - 1) * grid.spacing }
 
   let tries = 0
-  while (conifers.length + broadleaf.length < count && tries < count * 30) {
+  while (placed < count && tries < count * 30) {
     tries++
     const x = grid.x0 + rand() * span.x
     const z = grid.z0 + rand() * span.z
@@ -57,60 +59,25 @@ export function buildTrees(grid: TerrainGrid, road: RoadSamples, count = 9000): 
     // Keep the view open near the road in the meadows and by the lake.
     density *= along > forestFrom - 60 && along < forestTo + 20 ? 1 : smoothstep(10, 60, d) * 0.85 + 0.15
     if (rand() > density) continue
+    placed++
 
     const conifer = rand() < 0.7 + (y - startY) / 600
     const h = conifer ? 12 + rand() * 14 : 8 + rand() * 8
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand() * Math.PI * 2)
-    m.compose(new THREE.Vector3(x, y - 0.3, z), q, new THREE.Vector3(h * 0.32 * (0.8 + rand() * 0.4), h, h * 0.32 * (0.8 + rand() * 0.4)))
-    const c = new THREE.Color().setHSL(conifer ? 0.3 + rand() * 0.06 : 0.2 + rand() * 0.08, 0.45 + rand() * 0.15, conifer ? 0.16 + rand() * 0.06 : 0.25 + rand() * 0.08)
-    if (conifer) { conifers.push(m.clone()); tint.push(c) } else { broadleaf.push(m.clone()); tintB.push(c) }
+    const w = h * (conifer ? 0.5 : 0.85) * (0.85 + rand() * 0.3)
+    m.compose(new THREE.Vector3(x, y - 0.25, z), q, new THREE.Vector3(w, h, w * (0.85 + rand() * 0.3)))
+    // Per-tree tint multiplies the model's own vertex colours: small shifts only.
+    const l = 0.8 + rand() * 0.35
+    const c = new THREE.Color(l * (0.92 + rand() * 0.12), l, l * (0.9 + rand() * 0.1))
+    const kind = conifer ? Math.floor(rand() * 3) : 3 + Math.floor(rand() * 2)
+    lists[kind].push(m.clone())
+    tints[kind].push(c)
   }
 
-  // Conifer: a trunk plus three stacked cones, merged into one unit-height shape.
-  const parts: THREE.BufferGeometry[] = []
-  const trunk = new THREE.CylinderGeometry(0.05, 0.08, 0.3, 6).translate(0, 0.15, 0)
-  parts.push(trunk)
-  for (const [y, r, h] of [[0.32, 0.5, 0.42], [0.52, 0.4, 0.36], [0.72, 0.28, 0.3]] as const) {
-    parts.push(new THREE.ConeGeometry(r, h, 8).translate(0, y + h / 2 - 0.1, 0))
-  }
-  const coniferGeo = mergeSimple(parts)
-  const broadGeo = mergeSimple([
-    new THREE.CylinderGeometry(0.05, 0.08, 0.45, 6).translate(0, 0.22, 0),
-    new THREE.IcosahedronGeometry(0.55, 1).scale(1, 0.75, 1).translate(0, 0.72, 0),
-  ])
-  const mat = new THREE.MeshStandardMaterial({ roughness: 0.9, vertexColors: false })
-
-  for (const [geo, list, colors] of [[coniferGeo, conifers, tint], [broadGeo, broadleaf, tintB]] as const) {
-    const inst = new THREE.InstancedMesh(geo, mat, list.length)
-    list.forEach((mm, i) => { inst.setMatrixAt(i, mm); inst.setColorAt(i, colors[i]) })
-    inst.castShadow = true
-    inst.receiveShadow = true
-    inst.computeBoundingSphere()
-    group.add(inst)
-  }
+  KINDS.forEach((name, k) => {
+    const model = models.get(name)
+    if (!model) throw new Error(`Missing tree model ${name}`)
+    group.add(instance(model, lists[k], { colors: tints[k] }))
+  })
   return group
-}
-
-function mergeSimple(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  const pos: number[] = []
-  const nrm: number[] = []
-  const idx: number[] = []
-  let base = 0
-  for (const g0 of geos) {
-    const g = g0.index ? g0 : g0
-    const p = g.getAttribute('position')
-    const n = g.getAttribute('normal')
-    for (let i = 0; i < p.count; i++) {
-      pos.push(p.getX(i), p.getY(i), p.getZ(i))
-      nrm.push(n.getX(i), n.getY(i), n.getZ(i))
-    }
-    if (g.index) for (let i = 0; i < g.index.count; i++) idx.push(g.index.getX(i) + base)
-    else for (let i = 0; i < p.count; i++) idx.push(i + base)
-    base += p.count
-  }
-  const out = new THREE.BufferGeometry()
-  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  out.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3))
-  out.setIndex(idx)
-  return out
 }

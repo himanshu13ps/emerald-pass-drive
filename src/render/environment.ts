@@ -46,7 +46,15 @@ export function setupCsmMaterials(scene: THREE.Object3D, csm: CSM): void {
     for (const m of mats) {
       if (seen.has(m)) continue
       seen.add(m)
-      if ((m as THREE.MeshStandardMaterial).isMeshStandardMaterial) csm.setupMaterial(m)
+      if (!(m as THREE.MeshStandardMaterial).isMeshStandardMaterial) continue
+      // CSM replaces onBeforeCompile; keep any hook the material already had.
+      const own = m.onBeforeCompile
+      csm.setupMaterial(m)
+      const csmHook = m.onBeforeCompile
+      m.onBeforeCompile = (shader, renderer) => {
+        own.call(m, shader, renderer)
+        csmHook.call(m, shader, renderer)
+      }
     }
   })
 }

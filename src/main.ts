@@ -8,6 +8,9 @@ import { Autopilot, nearestSample } from './physics/autopilot.ts'
 import { buildTerrainMesh } from './render/terrainMesh.ts'
 import { buildRoadMesh } from './render/roadMesh.ts'
 import { buildTrees } from './render/vegetation.ts'
+import { buildProps } from './render/props.ts'
+import { buildGrass } from './render/grass.ts'
+import { loadModels } from './render/models.ts'
 import { setupEnvironment, sunDirection, createSun, setupCsmMaterials } from './render/environment.ts'
 import { installHaze } from './render/haze.ts'
 import { createPost } from './render/post.ts'
@@ -73,7 +76,14 @@ async function main() {
   scene.add(buildRoadMesh(road))
   const water = buildWater(light.sunDir, true)
   scene.add(water)
-  scene.add(buildTrees(near, road, params.has('lite') ? 3000 : 9000))
+  const lite = params.has('lite')
+  const [trees, props] = await Promise.all([loadModels('trees.glb'), Promise.all(
+    ['guardrail.glb', 'wall.glb', 'sign.glb', 'gantry.glb', 'rocks.glb'].map(loadModels),
+  )])
+  scene.add(buildTrees(near, road, trees, lite ? 3000 : 9000))
+  scene.add(buildProps(road, near, new Map(props.flatMap((m) => [...m])), lite))
+  const grass = buildGrass(near, road.y[0], lite ? 14000 : 40000)
+  scene.add(grass.group)
   const carMesh = new CarMesh(car)
   scene.add(carMesh.root)
 
@@ -116,6 +126,7 @@ async function main() {
   let fps = 0
 
   let lastFov = rig.camera.fov
+  let clock = 0
   const tick = (dt: number) => {
     acc += Math.min(dt, 0.1)
     while (acc >= STEP) {
@@ -133,6 +144,8 @@ async function main() {
     if (Math.abs(rig.camera.fov - lastFov) > 0.5) { sun.updateFrustums(); lastFov = rig.camera.fov }
     sun.update()
     water.material.uniforms.time.value += dt * 0.6
+    clock += dt
+    grass.update(rig.camera, clock)
     post.composer.render(dt)
   }
 
