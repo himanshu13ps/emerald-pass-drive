@@ -27,9 +27,10 @@ export class CameraRig {
     this.mode = MODES[(MODES.indexOf(this.mode) + 1) % MODES.length]
   }
 
-  update(dt: number): void {
+  /** `pose` is the car's interpolated render pose, so the camera moves as smoothly as the car. */
+  update(dt: number, pose: { position: THREE.Vector3; quaternion: THREE.Quaternion }): void {
     const b = this.car.body
-    const p = b.translation()
+    const p = pose.position
     const f = this.car.forward()
     const v = b.linvel()
     const speed = Math.hypot(v.x, v.z)
@@ -40,11 +41,10 @@ export class CameraRig {
     let dy = target - this.yaw
     while (dy > Math.PI) dy -= 2 * Math.PI
     while (dy < -Math.PI) dy += 2 * Math.PI
-    this.yaw = this.ready ? this.yaw + dy * Math.min(1, dt * 4) : target
+    this.yaw = this.ready ? this.yaw + dy * (1 - Math.exp(-dt * 4)) : target
 
     if (this.mode === 'bonnet') {
-      const q = b.rotation()
-      const quat = new THREE.Quaternion(q.x, q.y, q.z, q.w)
+      const quat = pose.quaternion
       this.camera.position.copy(new THREE.Vector3(0, 0.95, -0.4).applyQuaternion(quat).add(carPos))
       this.camera.quaternion.copy(quat)
       this.camera.fov = 68
@@ -60,11 +60,11 @@ export class CameraRig {
     const ground = TerrainModel.sample(this.grid, want.x, want.z) + 0.6
     want.y = Math.max(want.y, ground)
     if (!this.ready) { this.pos.copy(want); this.look.copy(carPos) }
-    this.pos.lerp(want, Math.min(1, dt * 9))
+    this.pos.lerp(want, 1 - Math.exp(-dt * 9))
     this.pos.y = Math.max(this.pos.y, ground)
     const lookAt = carPos.clone().addScaledVector(back, -4)
     lookAt.y += 1.0
-    this.look.lerp(lookAt, Math.min(1, dt * 12))
+    this.look.lerp(lookAt, 1 - Math.exp(-dt * 12))
     this.camera.position.copy(this.pos)
     this.camera.lookAt(this.look)
     this.camera.fov = 58 + Math.min(14, speed * 0.25)

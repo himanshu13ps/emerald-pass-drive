@@ -280,7 +280,7 @@ function rocks(road: RoadSamples, grid: TerrainGrid, models: Model[], count: num
 }
 
 /** Everything placed beside the road: rails, walls, signs, gantries and rocks. */
-export function buildProps(road: RoadSamples, grid: TerrainGrid, models: Map<string, Model>, lite: boolean): THREE.Group {
+export function buildProps(road: RoadSamples, grid: TerrainGrid, models: Map<string, Model>, rockCount: number): THREE.Group {
   const get = (n: string) => {
     const m = models.get(n)
     if (!m) throw new Error(`Missing model ${n}`)
@@ -292,6 +292,6 @@ export function buildProps(road: RoadSamples, grid: TerrainGrid, models: Map<str
   group.add(instance(get('wall'), walls(road, grid)))
   group.add(signs(road, grid, get('sign')))
   group.add(gantries(road, get('gantry')))
-  group.add(rocks(road, grid, [0, 1, 2, 3].map((k) => get(`rock_${k}`)), lite ? 900 : 2200))
+  group.add(rocks(road, grid, [0, 1, 2, 3].map((k) => get(`rock_${k}`)), rockCount))
   return group
 }

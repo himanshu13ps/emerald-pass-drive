@@ -41,18 +41,34 @@ export async function loadModels(file: string): Promise<Map<string, Model>> {
   return out
 }
 
-/** Instanced copies of a model, one InstancedMesh per part. */
-export function instance(model: Model, matrices: THREE.Matrix4[], opts: { cast?: boolean; receive?: boolean; colors?: THREE.Color[] } = {}): THREE.Group {
+/**
+ * Instanced copies of a model. Copies are bucketed into square cells so each
+ * cell is its own InstancedMesh: the camera and every shadow cascade can then
+ * skip the cells they cannot see instead of drawing the whole map.
+ */
+export function instance(model: Model, matrices: THREE.Matrix4[], opts: { cast?: boolean; receive?: boolean; colors?: THREE.Color[]; cell?: number } = {}): THREE.Group {
   const group = new THREE.Group()
   if (matrices.length === 0) return group
-  for (const part of model) {
-    const mesh = new THREE.InstancedMesh(part.geometry, part.material, matrices.length)
-    matrices.forEach((m, i) => mesh.setMatrixAt(i, m))
-    if (opts.colors) opts.colors.forEach((c, i) => mesh.setColorAt(i, c))
-    mesh.castShadow = opts.cast ?? true
-    mesh.receiveShadow = opts.receive ?? true
-    mesh.computeBoundingSphere()
-    group.add(mesh)
+  const cell = opts.cell ?? 160
+  const buckets = new Map<string, number[]>()
+  matrices.forEach((m, i) => {
+    const key = `${Math.floor(m.elements[12] / cell)},${Math.floor(m.elements[14] / cell)}`
+    let b = buckets.get(key)
+    if (!b) buckets.set(key, (b = []))
+    b.push(i)
+  })
+  for (const ids of buckets.values()) {
+    for (const part of model) {
+      const mesh = new THREE.InstancedMesh(part.geometry, part.material, ids.length)
+      ids.forEach((id, k) => {
+        mesh.setMatrixAt(k, matrices[id])
+        if (opts.colors) mesh.setColorAt(k, opts.colors[id])
+      })
+      mesh.castShadow = opts.cast ?? true
+      mesh.receiveShadow = opts.receive ?? true
+      mesh.computeBoundingSphere()
+      group.add(mesh)
+    }
   }
   return group
 }

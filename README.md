@@ -34,7 +34,7 @@ npm run build     # static site in dist/
 ```
 
 URL options for testing: `?at=<metres>` starts further along the road,
-`?autopilot` drives by itself, `?lite` grows fewer trees.
+`?quality=low|medium|high` picks a preset (medium by default; resolution also scales down by itself when fps drops), `?autopilot` drives by itself, `?lite` is the same as `quality=low`.
 
 ## How it works
 

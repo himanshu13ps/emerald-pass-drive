@@ -39,13 +39,10 @@ export class CarMesh {
     }
   }
 
-  sync(alpha = 1): void {
-    void alpha
-    const b = this.car.body
-    const p = b.translation()
-    const q = b.rotation()
-    this.root.position.set(p.x, p.y, p.z)
-    this.root.quaternion.set(q.x, q.y, q.z, q.w)
+  /** Places the mesh at the given (interpolated) pose and updates the wheels. */
+  sync(pose: { position: THREE.Vector3; quaternion: THREE.Quaternion }): void {
+    this.root.position.copy(pose.position)
+    this.root.quaternion.copy(pose.quaternion)
     const c = this.car.controller
     for (let i = 0; i < 4; i++) {
       const cp = c.wheelChassisConnectionPointCs(i)!

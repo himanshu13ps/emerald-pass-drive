@@ -13,14 +13,14 @@ export const SUN_INTENSITY = 5.2
  * The sun, with cascaded shadow maps so long golden-hour shadows reach far
  * from the car without losing detail close to it.
  */
-export function createSun(scene: THREE.Scene, camera: THREE.PerspectiveCamera, sunDir: THREE.Vector3, high: boolean): CSM {
+export function createSun(scene: THREE.Scene, camera: THREE.PerspectiveCamera, sunDir: THREE.Vector3, q: { cascades: number; shadowMapSize: number; shadowFar: number }): CSM {
   const csm = new CSM({
     camera,
     parent: scene,
-    cascades: high ? 4 : 3,
-    maxFar: 2200,
+    cascades: q.cascades,
+    maxFar: q.shadowFar,
     mode: 'practical',
-    shadowMapSize: high ? 4096 : 2048,
+    shadowMapSize: q.shadowMapSize,
     shadowBias: -0.00025,
     lightDirection: sunDir.clone().negate(),
     lightIntensity: SUN_INTENSITY,

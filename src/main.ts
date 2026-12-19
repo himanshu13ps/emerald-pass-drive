@@ -18,6 +18,7 @@ import { buildWater } from './render/water.ts'
 import { CarMesh } from './render/carMesh.ts'
 import { Input } from './game/input.ts'
 import { CameraRig } from './game/cameras.ts'
+import { pickQuality, ResolutionGovernor } from './game/quality.ts'
 
 const params = new URLSearchParams(location.search)
 const status = document.getElementById('status')!
@@ -53,7 +54,9 @@ async function main() {
     antialias: false, stencil: false, depth: true,
     powerPreference: 'high-performance', preserveDrawingBuffer: params.has('shot'),
   })
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+  const quality = pickQuality(params)
+  const basePixelRatio = Math.min(devicePixelRatio, quality.maxPixelRatio)
+  renderer.setPixelRatio(basePixelRatio)
   renderer.setSize(innerWidth, innerHeight)
   // Tone mapping happens in the post-processing chain.
   renderer.toneMapping = THREE.NoToneMapping
@@ -76,30 +79,49 @@ async function main() {
   scene.add(buildRoadMesh(road))
   const water = buildWater(light.sunDir, true)
   scene.add(water)
-  const lite = params.has('lite')
   const [trees, props] = await Promise.all([loadModels('trees.glb'), Promise.all(
     ['guardrail.glb', 'wall.glb', 'sign.glb', 'gantry.glb', 'rocks.glb'].map(loadModels),
   )])
-  scene.add(buildTrees(near, road, trees, lite ? 3000 : 9000))
-  scene.add(buildProps(road, near, new Map(props.flatMap((m) => [...m])), lite))
-  const grass = buildGrass(near, road.y[0], lite ? 14000 : 40000)
-  scene.add(grass.group)
+  scene.add(buildTrees(near, road, trees, quality.trees))
+  scene.add(buildProps(road, near, new Map(props.flatMap((m) => [...m])), quality.rocks))
+  const grass = quality.grass > 0 ? buildGrass(near, road.y[0], quality.grass) : null
+  if (grass) scene.add(grass.group)
   const carMesh = new CarMesh(car)
   scene.add(carMesh.root)
 
   const rig = new CameraRig(car, near)
-  const quality = params.get('quality') === 'low' ? 'low' : 'high'
   const post = createPost(renderer, scene, rig.camera, quality)
-  const sun = createSun(scene, rig.camera, light.sunDir, quality === 'high')
+  const sun = createSun(scene, rig.camera, light.sunDir, quality)
+  const governor = new ResolutionGovernor((scale) => {
+    renderer.setPixelRatio(basePixelRatio * scale)
+    post.setSize(innerWidth, innerHeight)
+  })
   setupCsmMaterials(scene, sun)
   const input = new Input()
   let autopilot: Autopilot | null = params.has('autopilot') ? new Autopilot(road, 80) : null
   let roadIdx = 0
 
+  // Physics runs at a fixed 120 Hz; the picture is drawn between the last two
+  // physics states so motion stays smooth at any display refresh rate.
+  const prevPos = new THREE.Vector3()
+  const prevQuat = new THREE.Quaternion()
+  const curPos = new THREE.Vector3()
+  const curQuat = new THREE.Quaternion()
+  const pose = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() }
+  const snapshot = () => {
+    const t = car.body.translation()
+    const r = car.body.rotation()
+    curPos.set(t.x, t.y, t.z)
+    curQuat.set(r.x, r.y, r.z, r.w)
+  }
+
   const placeAt = (i: number) => {
     i = Math.max(2, Math.min(road.count - 3, i))
     car.place(road.x[i], road.y[i] + 0.7, road.z[i], road.tx[i], road.tz[i])
     roadIdx = i
+    snapshot()
+    prevPos.copy(curPos)
+    prevQuat.copy(curQuat)
   }
   placeAt(params.has('at') ? Math.round(Number(params.get('at')) / road.step) : 8)
 
@@ -124,6 +146,7 @@ async function main() {
   let fpsT = 0
   let fpsN = 0
   let fps = 0
+  let hudT = 0
 
   let lastFov = rig.camera.fov
   let clock = 0
@@ -131,21 +154,27 @@ async function main() {
     acc += Math.min(dt, 0.1)
     while (acc >= STEP) {
       const ctrl = autopilot ? autopilot.drive(car) : input.read(STEP)
+      prevPos.copy(curPos)
+      prevQuat.copy(curQuat)
       car.update(ctrl, STEP)
       world.step()
+      snapshot()
       acc -= STEP
     }
+    const alpha = acc / STEP
+    pose.position.lerpVectors(prevPos, curPos, alpha)
+    pose.quaternion.slerpQuaternions(prevQuat, curQuat, alpha)
     const p = car.body.translation()
     roadIdx = nearestSample(road, p.x, p.z, roadIdx, 40)
     // Fell off the world: put the car back on the road.
     if (p.y < road.y[roadIdx] - 25) placeAt(roadIdx)
-    carMesh.sync()
-    rig.update(dt)
+    carMesh.sync(pose)
+    rig.update(dt, pose)
     if (Math.abs(rig.camera.fov - lastFov) > 0.5) { sun.updateFrustums(); lastFov = rig.camera.fov }
     sun.update()
     water.material.uniforms.time.value += dt * 0.6
     clock += dt
-    grass.update(rig.camera, clock)
+    grass?.update(rig.camera, clock)
     post.composer.render(dt)
   }
 
@@ -154,10 +183,16 @@ async function main() {
     const dt = (now - last) / 1000
     last = now
     tick(dt)
+    governor.frame(dt)
     fpsT += dt
     fpsN++
     if (fpsT > 0.5) { fps = fpsN / fpsT; fpsT = 0; fpsN = 0 }
-    updateHud(road, car, roadIdx, fps)
+    // Rewriting the HUD forces layout, so ten times a second is plenty.
+    hudT += dt
+    if (hudT > 0.1) {
+      hudT = 0
+      updateHud(road, car, roadIdx, fps, `${quality.name} · ${Math.round(governor.scale * 100)}%`)
+    }
     requestAnimationFrame(loop)
   }
 
@@ -166,14 +201,14 @@ async function main() {
     for (let i = 0; i < 90; i++) tick(1 / 60)
     rig.mode = (params.get('cam') as never) || 'chase'
     for (let i = 0; i < 30; i++) tick(1 / 60)
-    updateHud(road, car, roadIdx, 0)
+    updateHud(road, car, roadIdx, 0, '')
     ;(window as unknown as { __shotReady: boolean }).__shotReady = true
     return
   }
   requestAnimationFrame(loop)
 }
 
-function updateHud(road: RoadSamples, car: Car, idx: number, fps: number) {
+function updateHud(road: RoadSamples, car: Car, idx: number, fps: number, detail: string) {
   const kmh = Math.abs(car.state.speed) * 3.6
   const gear = car.state.gear < 0 ? 'R' : String(car.state.gear)
   const along = idx * road.step
@@ -181,7 +216,7 @@ function updateHud(road: RoadSamples, car: Car, idx: number, fps: number) {
     `<div class="speed">${kmh.toFixed(0)}<span>km/h</span></div>` +
     `<div class="gear">${gear} · ${Math.round(car.state.rpm)} rpm</div>` +
     `<div class="where">${STRETCHES[stretchAt(road, along)].name} · ${(along / 1000).toFixed(2)} / ${(road.length / 1000).toFixed(2)} km</div>` +
-    (fps ? `<div class="fps">${fps.toFixed(0)} fps</div>` : '')
+    (fps ? `<div class="fps">${fps.toFixed(0)} fps · ${detail}</div>` : '')
 }
 
 main().catch((e) => {
