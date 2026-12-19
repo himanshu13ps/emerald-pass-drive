@@ -81,33 +81,5 @@ export function buildRoadMesh(road: RoadSamples): THREE.Group {
   shoulder.receiveShadow = true
   group.add(shoulder)
 
-  // Kerb stones on both edges every 2 m, painted alternately, as instanced boxes.
-  const kerbGeo = new THREE.BoxGeometry(0.22, 0.22, 1.0)
-  const kerbMat = new THREE.MeshStandardMaterial({ roughness: 0.9 })
-  const n = Math.floor(road.count / 2) * 2
-  const kerbs = new THREE.InstancedMesh(kerbGeo, kerbMat, n)
-  const m = new THREE.Matrix4()
-  const q = new THREE.Quaternion()
-  const up = new THREE.Vector3(0, 1, 0)
-  const white = new THREE.Color(0xe8e6df)
-  const grey = new THREE.Color(0x8e8b86)
-  let k = 0
-  const off = ROAD_HALF_WIDTH + SHOULDER + 0.15
-  for (let i = 0; i + 1 < road.count && k < n; i += 2) {
-    const yaw = Math.atan2(road.tx[i], road.tz[i])
-    q.setFromAxisAngle(up, yaw)
-    for (const side of [-1, 1]) {
-      const rx = -road.tz[i] * side * off
-      const rz = road.tx[i] * side * off
-      m.compose(new THREE.Vector3(road.x[i] + rx, road.y[i] + 0.02, road.z[i] + rz), q, new THREE.Vector3(1, 1, 1))
-      kerbs.setMatrixAt(k, m)
-      kerbs.setColorAt(k, (i / 2) % 2 === 0 ? white : grey)
-      k++
-    }
-  }
-  kerbs.count = k
-  kerbs.castShadow = true
-  kerbs.receiveShadow = true
-  group.add(kerbs)
   return group
 }

@@ -53,6 +53,11 @@ export interface CarState {
   wheelContact: boolean[]
 }
 
+// Lateral grip builds more gently than Rapier's default: less twitchy turn-in.
+// The rear keeps more than the front, so the car understeers before it spins.
+const SIDE_GRIP_FRONT = 0.78
+const SIDE_GRIP_REAR = 0.92
+
 // Car frame: forward is -z, right is +x, up is +y (three.js convention).
 export class Car {
   readonly body: RAPIER.RigidBody
@@ -61,6 +66,9 @@ export class Car {
   state: CarState = { speed: 0, rpm: 900, gear: 1, wheelContact: [false, false, false, false] }
   private steerNow = 0
   private shiftTimer = 0
+  /** Throttle and brake after engine and hydraulic lag. */
+  private throttleNow = 0
+  private brakeNow = 0
 
   constructor(world: RAPIER.World, spec: CarSpec = DEFAULT_CAR) {
     this.spec = spec
@@ -81,6 +89,10 @@ export class Car {
         .setDensity((spec.mass * 0.55) / floorVolume).setFriction(0.3),
       this.body,
     )
+
+    // Extra rotational inertia (engine, passengers, wheels at the corners):
+    // the car takes a moment to settle into a turn instead of snapping round.
+    this.body.setAdditionalMassProperties(0, { x: 0, y: 0, z: 0 }, { x: 420, y: 900, z: 260 }, { x: 0, y: 0, z: 0, w: 1 }, true)
 
     this.controller = world.createVehicleController(this.body)
     const wx = spec.track / 2
@@ -104,7 +116,7 @@ export class Car {
       this.controller.setWheelMaxSuspensionTravel(i, 0.22)
       this.controller.setWheelMaxSuspensionForce(i, 40000)
       this.controller.setWheelFrictionSlip(i, i < 2 ? 2.2 : 2.0)
-      this.controller.setWheelSideFrictionStiffness(i, 1.0)
+      this.controller.setWheelSideFrictionStiffness(i, i < 2 ? SIDE_GRIP_FRONT : SIDE_GRIP_REAR)
     }
   }
 
@@ -118,6 +130,8 @@ export class Car {
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
     this.state.gear = 1
     this.steerNow = 0
+    this.throttleNow = 0
+    this.brakeNow = 0
   }
 
   /** Forward unit vector in world space. */
@@ -133,6 +147,10 @@ export class Car {
   update(input: CarInput, dt: number): void {
     const s = this.spec
     const c = this.controller
+    // Engine response and brake pressure take a moment to build.
+    this.throttleNow += (input.throttle - this.throttleNow) * (1 - Math.exp(-dt / 0.18))
+    this.brakeNow += (input.brake - this.brakeNow) * (1 - Math.exp(-dt / 0.1))
+    input = { ...input, throttle: this.throttleNow, brake: this.brakeNow }
     const v = this.body.linvel()
     const f = this.forward()
     const speed = v.x * f[0] + v.y * f[1] + v.z * f[2]
@@ -141,7 +159,8 @@ export class Car {
     // Steering: smoothed and reduced with speed, so keyboard input is drivable.
     const steerLimit = s.maxSteer / (1 + kmh / 45)
     const target = -input.steer * steerLimit
-    const rate = 2.6 * dt
+    // The steering rack turns slower as speed rises, like a heavier wheel.
+    const rate = (1.5 / (1 + kmh / 90)) * dt
     this.steerNow += Math.max(-rate, Math.min(rate, target - this.steerNow))
     c.setWheelSteering(0, this.steerNow)
     c.setWheelSteering(1, this.steerNow)
@@ -190,8 +209,8 @@ export class Car {
       c.setWheelBrake(i, (brake * (i < 2 ? 0.6 : 0.4) * 2) + coast + hb)
     }
     // Handbrake loosens rear grip so the car can rotate in hairpins.
-    c.setWheelSideFrictionStiffness(2, input.handbrake ? 0.45 : 1)
-    c.setWheelSideFrictionStiffness(3, input.handbrake ? 0.45 : 1)
+    c.setWheelSideFrictionStiffness(2, input.handbrake ? 0.45 : SIDE_GRIP_REAR)
+    c.setWheelSideFrictionStiffness(3, input.handbrake ? 0.45 : SIDE_GRIP_REAR)
 
     c.updateVehicle(dt)
     st.speed = speed

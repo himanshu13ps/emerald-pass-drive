@@ -8,7 +8,7 @@ import { type RoadSamples, ROAD_HALF_WIDTH, SHOULDER, LAKE_LEVEL } from './road.
 export const LAKE = { cx: 432, cz: -805, rx: 118, rz: 195, depth: 12 }
 
 /** Road bed sits this far below the road surface mesh. */
-const BED_DROP = 0.25
+const BED_DROP = 0.16
 /** Width over which cut and fill slopes blend back into natural ground. */
 const CARVE_FALLOFF = 16
 
@@ -167,10 +167,9 @@ export class TerrainModel {
           const bed = roadY[k] - BED_DROP
           const edge = ROAD_HALF_WIDTH + SHOULDER
           const t = 1 - smoothstep(edge, edge + CARVE_FALLOFF, d)
-          // Cut and fill: pull ground to the bed; slightly lower the shoulder so
-          // water would drain, as real roads do.
-          const ditch = d > edge ? 0.35 * Math.sin(Math.min(1, (d - edge) / 3) * Math.PI) : 0
-          h = lerp(h, bed - ditch, t)
+          // Cut and fill: pull ground to the bed. No ditch: the verge stays
+          // level with the shoulder so a car that runs wide can drive back on.
+          h = lerp(h, bed, t)
         }
         heights[k] = h
       }
