@@ -15,3 +15,43 @@ canvas { display: block; }
   position: fixed; left: 20px; bottom: 18px; font-size: 12px; line-height: 1.6;
   opacity: 0.75; text-shadow: 0 1px 3px #000a; pointer-events: none;
 }
+
+#menu, #results {
+  position: fixed; inset: 0; display: grid; place-items: center;
+  background: radial-gradient(circle at 50% 40%, #0d1a1488, #050807cc);
+  backdrop-filter: blur(3px);
+}
+#menu.hidden, #results:not(.shown) { display: none; }
+#menu .card, #results .card {
+  min-width: 340px; max-width: 460px; padding: 28px 34px; border-radius: 14px; text-align: center;
+  background: #10201acc; border: 1px solid #e9dcb855; box-shadow: 0 20px 60px #0008;
+}
+#menu h1, #results h2 { margin: 0; font-family: Georgia, 'Times New Roman', serif; font-weight: 600; color: #f3ead2; }
+#menu h1 { font-size: 40px; letter-spacing: 0.02em; }
+#results h2 { font-size: 46px; font-variant-numeric: tabular-nums; }
+.card .sub { margin: 6px 0 18px; color: #d9c48f; font-size: 14px; }
+.card .buttons { display: flex; gap: 12px; justify-content: center; margin: 14px 0; }
+.card button {
+  font: inherit; font-size: 15px; padding: 10px 20px; border-radius: 8px; cursor: pointer;
+  border: 1px solid #e9dcb877; background: #ffffff10; color: #f3ead2;
+}
+.card button.primary { background: #d9c48f; color: #1b2a20; border-color: #d9c48f; font-weight: 600; }
+.card button:hover { filter: brightness(1.12); }
+.card .best { color: #f3ead2; font-variant-numeric: tabular-nums; }
+.card .settings { display: grid; gap: 8px; margin: 16px 0 6px; font-size: 14px; color: #e8e2d0; text-align: left; }
+.card select { margin-left: 8px; font: inherit; }
+.card .hint, .card .credits { font-size: 11px; opacity: 0.65; margin: 10px 0 0; }
+.card table { margin: 6px auto 4px; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.card td { padding: 3px 10px; text-align: left; }
+.good { color: #7fe08a; } .bad { color: #ff8a7a; }
+#timer {
+  position: fixed; top: 18px; left: 50%; transform: translateX(-50%); display: none;
+  font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; text-shadow: 0 2px 6px #000b; pointer-events: none;
+}
+#timer.shown { display: block; }
+#timer.big { top: 30%; font-size: 96px; }
+#flash {
+  position: fixed; top: 62px; left: 50%; transform: translateX(-50%); display: none;
+  font-size: 18px; text-shadow: 0 2px 6px #000b; pointer-events: none; text-align: center;
+}
+#flash.shown { display: block; }

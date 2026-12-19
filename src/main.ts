@@ -23,6 +23,8 @@ import { CameraRig } from './game/cameras.ts'
 import { pickQuality, ResolutionGovernor } from './game/quality.ts'
 import { CarAudio } from './game/audio.ts'
 import { TyreSmoke } from './render/smoke.ts'
+import { TimeTrial, formatTime, formatDelta } from './game/trial.ts'
+import { Menu, type Mode } from './ui/menu.ts'
 
 const params = new URLSearchParams(location.search)
 const status = document.getElementById('status')!
@@ -136,12 +138,53 @@ async function main() {
   }
   placeAt(params.has('at') ? Math.round(Number(params.get('at')) / road.step) : 8)
 
+  // Modes: the menu opens first; free drive, or a time trial with a ghost.
+  let trial: TimeTrial | null = null
+  const store = (() => { try { return localStorage } catch { return null } })()
+  pose.position.copy(curPos)
+  pose.quaternion.copy(curQuat)
+  carMesh.sync(pose)
+  const ghost = carMesh.makeGhost()
+  scene.add(ghost)
+  const ghostPose = [0, 0, 0, 0, 0, 0, 1]
+  const poseArr = [0, 0, 0, 0, 0, 0, 1]
+  const menu = new Menu({
+    start: (mode: Mode) => {
+      if (mode === 'trial') {
+        trial = new TimeTrial(road, store)
+        autopilot = null
+        placeAt(5)
+      } else {
+        if (trial) placeAt(8)
+        trial = null
+        menu.setTimer(null)
+      }
+      ghost.visible = false
+    },
+    setAssists: (on) => { car.assists.tcs = on; car.assists.abs = on },
+    setQuality: (q) => {
+      const u = new URL(location.href)
+      u.searchParams.set('quality', q)
+      location.href = u.toString()
+    },
+  }, quality.name, car.assists.tcs, TimeTrial.load(store))
+  if (params.has('shot') || params.has('autopilot')) menu.hide()
+
   input.onPress = (code) => {
-    if (code === 'KeyR') placeAt(roadIdx)
+    if (code === 'Escape') {
+      if (menu.open) menu.hide()
+      else { menu.setBest(TimeTrial.load(store)); menu.show() }
+      return
+    }
+    if (menu.open) return
+    if (code === 'KeyR') { trial?.reset(); placeAt(roadIdx) }
     if (code === 'KeyC') rig.next()
-    if (code === 'KeyP') autopilot = autopilot ? null : new Autopilot(road, 80)
+    if (code === 'KeyP') {
+      autopilot = autopilot ? null : new Autopilot(road, 80)
+      if (trial && autopilot) trial.assisted = true
+    }
     if (code === 'KeyH') hud.classList.toggle('hidden')
-    if (code === 'KeyT') { car.assists.tcs = !car.assists.tcs; car.assists.abs = car.assists.tcs }
+    if (code === 'KeyT') { car.assists.tcs = !car.assists.tcs; car.assists.abs = car.assists.tcs; menu.setAssists(car.assists.tcs) }
     if (code === 'KeyM') audio.setMuted(!audio.muted)
   }
   addEventListener('resize', () => {
@@ -165,9 +208,12 @@ async function main() {
   let lastFov = rig.camera.fov
   let clock = 0
   const tick = (dt: number) => {
-    acc += Math.min(dt, 0.1)
+    // The menu pauses the world; the scene keeps rendering behind it.
+    acc += menu.open ? 0 : Math.min(dt, 0.1)
     while (acc >= STEP) {
-      const ctrl = autopilot ? autopilot.drive(car) : input.read(STEP)
+      let ctrl = autopilot ? autopilot.drive(car) : input.read(STEP)
+      // Held on the brakes for the countdown and after the finish.
+      if (trial && trial.phase !== 'running') ctrl = { throttle: 0, brake: 1, steer: trial.phase === 'countdown' ? 0 : ctrl.steer, handbrake: false }
       prevPos.copy(curPos)
       prevQuat.copy(curQuat)
       car.update(ctrl, STEP)
@@ -182,8 +228,9 @@ async function main() {
     const p = car.body.translation()
     roadIdx = nearestSample(road, p.x, p.z, roadIdx, 40)
     // Fell off the world: put the car back on the road.
-    if (p.y < road.y[roadIdx] - 25) placeAt(roadIdx)
+    if (p.y < road.y[roadIdx] - 25) { trial?.reset(); placeAt(roadIdx) }
     carMesh.sync(pose)
+    if (trial && !menu.open) runTrial(trial, dt)
     // Slide, wheelspin and locked brakes all make the tyres smoke and squeal.
     const st = car.state
     const kmhNow = Math.abs(st.speed) * 3.6
@@ -204,11 +251,38 @@ async function main() {
     post.composer.render(dt)
   }
 
+  const runTrial = (t: TimeTrial, dt: number) => {
+    pose.position.toArray(poseArr, 0)
+    poseArr[3] = pose.quaternion.x; poseArr[4] = pose.quaternion.y; poseArr[5] = pose.quaternion.z; poseArr[6] = pose.quaternion.w
+    for (const e of t.update(dt, roadIdx, poseArr)) {
+      if (e.type === 'go') menu.showFlash('<b>GO</b>', 1.2)
+      if (e.type === 'split') {
+        const d = e.delta === null ? '' : ` <span class="${e.delta <= 0 ? 'good' : 'bad'}">${formatDelta(e.delta)}</span>`
+        menu.showFlash(`${e.name} · ${formatTime(e.time)}${d}`)
+      }
+      if (e.type === 'finish') {
+        ghost.visible = false
+        menu.setTimer(null)
+        menu.showResults(e.time, e.best, e.newBest, e.splits, t.names, t.assisted)
+        menu.setBest(t.best)
+      }
+    }
+    if (t.phase === 'countdown') menu.setTimer(String(Math.ceil(t.countdown)), true)
+    else if (t.phase === 'running') menu.setTimer(formatTime(t.total) + (t.penalty ? `  (+${t.penalty} s)` : ''))
+    // Ghost of the best run, timed from "go".
+    if (t.best && t.phase === 'running' && TimeTrial.ghostPose(t.best, t.time, ghostPose)) {
+      ghost.visible = true
+      ghost.position.set(ghostPose[0], ghostPose[1], ghostPose[2])
+      ghost.quaternion.set(ghostPose[3], ghostPose[4], ghostPose[5], ghostPose[6]).normalize()
+    } else ghost.visible = false
+  }
+
   const loop = () => {
     const now = performance.now()
     const dt = (now - last) / 1000
     last = now
     tick(dt)
+    menu.tick(dt)
     governor.frame(dt)
     fpsT += dt
     fpsN++

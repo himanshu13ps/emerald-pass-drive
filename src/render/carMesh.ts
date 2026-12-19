@@ -80,6 +80,21 @@ export class CarMesh {
     }
   }
 
+  /** A see-through copy of the car for the best-run ghost (call after a sync). */
+  makeGhost(): THREE.Object3D {
+    const ghost = this.root.clone(true)
+    const mat = new THREE.MeshBasicMaterial({ color: 0xbfe8ff, transparent: true, opacity: 0.22, depthWrite: false })
+    ghost.traverse((o) => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh) return
+      m.material = mat
+      m.castShadow = false
+      m.receiveShadow = false
+    })
+    ghost.visible = false
+    return ghost
+  }
+
   /** World positions where the rear tyres meet the ground (for smoke). */
   rearContacts(out: THREE.Vector3[]): void {
     const r = this.car.spec.wheelRadius
