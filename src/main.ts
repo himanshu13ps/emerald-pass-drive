@@ -11,6 +11,7 @@ import { buildTrees } from './render/vegetation.ts'
 import { buildProps } from './render/props.ts'
 import { buildGrass } from './render/grass.ts'
 import { loadModels } from './render/models.ts'
+import { loadGroundTextures } from './render/textures.ts'
 import { setupEnvironment, sunDirection, createSun, setupCsmMaterials } from './render/environment.ts'
 import { installHaze } from './render/haze.ts'
 import { createPost } from './render/post.ts'
@@ -68,15 +69,16 @@ async function main() {
   const light = setupEnvironment(scene, renderer)
   say('Growing the forest…')
   await frame()
-  scene.add(buildTerrainMesh(near))
+  const ground = await loadGroundTextures()
+  scene.add(buildTerrainMesh(near, ground))
   const margin = 80
-  scene.add(buildTerrainMesh(far, {
+  scene.add(buildTerrainMesh(far, ground, {
     x0: near.x0 + margin, z0: near.z0 + margin,
     x1: near.x0 + (near.nx - 1) * near.spacing - margin,
     z1: near.z0 + (near.nz - 1) * near.spacing - margin,
     depth: 30,
   }))
-  scene.add(buildRoadMesh(road))
+  scene.add(buildRoadMesh(road, ground))
   const water = buildWater(light.sunDir, true)
   scene.add(water)
   const [trees, props] = await Promise.all([loadModels('trees.glb'), Promise.all(

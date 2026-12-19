@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { TerrainGrid } from '../world/terrain.ts'
 import { Simplex2, smoothstep } from '../world/noise.ts'
 import { LAKE_LEVEL } from '../world/road.ts'
+import type { GroundTextures } from './textures.ts'
 
 const tmp = new THREE.Color()
 const GRASS_A = new THREE.Color(0x4f7a2a)
@@ -22,6 +23,7 @@ const GRAVEL = new THREE.Color(0x7a7266)
  */
 export function buildTerrainMesh(
   g: TerrainGrid,
+  tex: GroundTextures,
   sink?: { x0: number; z0: number; x1: number; z1: number; depth: number },
 ): THREE.Mesh {
   const { nx, nz, x0, z0, spacing, heights } = g
@@ -63,6 +65,9 @@ export function buildTerrainMesh(
 
   const nrm = geo.getAttribute('normal') as THREE.BufferAttribute
   const col = new Float32Array(nx * nz * 3)
+  // Texture layer weights: grass, forest floor, rock, gravel. Whatever is
+  // left over (snow, lake shore) shows the flat vertex colour instead.
+  const mix = new Float32Array(nx * nz * 4)
   const noise = new Simplex2(99)
   for (let k = 0; k < nx * nz; k++) {
     const x = pos[k * 3]
@@ -84,18 +89,107 @@ export function buildTerrainMesh(
     const d = g.roadDist[k]
     if (d < 6.5) tmp.lerp(GRAVEL, smoothstep(6.5, 4.4, d) * 0.85)
     tmp.offsetHSL(0, 0, n2 * 0.03)
+    const forestT = smoothstep(0.0, 0.5, noise.fbm(x / 200 - 3, z / 200 + 9, 3)) * 0.8
+    const shoreT = y < LAKE_LEVEL + 1.2 && y > LAKE_LEVEL - 3 ? 0.7 : 0
+    const gravelT = d < 6.5 ? smoothstep(6.5, 4.4, d) * 0.9 : 0
+    const flat = Math.max(snowT, shoreT * 0.6)
+    let w0 = (1 - forestT) * (1 - rockT), w1 = forestT * (1 - rockT), w2 = rockT
+    w0 *= 1 - gravelT; w1 *= 1 - gravelT; w2 *= 1 - gravelT
+    const w3 = gravelT + shoreT * 0.4
+    const sum = w0 + w1 + w2 + w3 || 1
+    const keep = (1 - flat) / sum
+    mix[k * 4] = w0 * keep
+    mix[k * 4 + 1] = w1 * keep
+    mix[k * 4 + 2] = w2 * keep
+    mix[k * 4 + 3] = w3 * keep
     col[k * 3] = tmp.r
     col[k * 3 + 1] = tmp.g
     col[k * 3 + 2] = tmp.b
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
+  geo.setAttribute('aMix', new THREE.BufferAttribute(mix, 4))
   geo.computeBoundingSphere()
 
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, map: detailTexture() })
+  const mat = groundMaterial(tex)
   const mesh = new THREE.Mesh(geo, mat)
   mesh.receiveShadow = true
   mesh.castShadow = false
   return mesh
+}
+
+/**
+ * Ground material: four photo textures blended by the per-vertex weights,
+ * projected from above (rock triplanar, so cliffs don't smear). Each layer
+ * is sampled at two scales and mixed by a slow noise to hide tiling.
+ */
+function groundMaterial(tex: GroundTextures): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 })
+  const uniforms = {
+    tGrass: { value: tex.grass[0] }, nGrass: { value: tex.grass[1] },
+    tForest: { value: tex.forest[0] }, nForest: { value: tex.forest[1] },
+    tRock: { value: tex.rock[0] }, nRock: { value: tex.rock[1] },
+    tGravel: { value: tex.gravel[0] }, nGravel: { value: tex.gravel[1] },
+    tMacro: { value: detailTexture() },
+  }
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms)
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+attribute vec4 aMix;
+varying vec4 vMix;
+varying vec3 vGroundPos;
+varying vec3 vGroundNormal;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+vMix = aMix;
+vGroundPos = (modelMatrix * vec4(position, 1.0)).xyz;
+vGroundNormal = normalize(mat3(modelMatrix) * normal);`)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform sampler2D tGrass, nGrass, tForest, nForest, tRock, nRock, tGravel, nGravel, tMacro;
+varying vec4 vMix;
+varying vec3 vGroundPos;
+varying vec3 vGroundNormal;
+vec3 gNormal;
+// Two scales of one texture, blended by slow noise, to break up repeats.
+vec4 twoScale(sampler2D t, vec2 p, float size, float m) {
+  vec4 a = texture2D(t, p / size);
+  vec4 b = texture2D(t, p / (size * 3.7) + 0.37);
+  return mix(a, b, 0.35 + 0.3 * m);
+}
+vec3 unpackN(vec4 c) { return c.xyz * 2.0 - 1.0; }`)
+      .replace('#include <map_fragment>', `
+  float macro = texture2D(tMacro, vGroundPos.xz / 190.0).g * 2.0 - 1.0;
+  float m = clamp(texture2D(tMacro, vGroundPos.xz / 47.0).g * 3.0 - 2.0, 0.0, 1.0);
+  vec2 p = vGroundPos.xz;
+  vec3 gn = normalize(vGroundNormal);
+  vec3 albedo = vec3(0.0);
+  vec3 nPert = vec3(0.0);
+  vec4 c;
+  // The photos keep their detail but take their hue from the hand-tuned
+  // vertex palette (each texture divided by its own mean colour).
+  vec3 pal = vColor.rgb;
+  if (vMix.x > 0.01) { c = twoScale(tGrass, p, 3.2, m); albedo += mix(c.rgb, pal * c.rgb / vec3(0.309, 0.227, 0.1), 0.8) * vMix.x; nPert += unpackN(twoScale(nGrass, p, 3.2, m)) * vMix.x; }
+  if (vMix.y > 0.01) { c = twoScale(tForest, p, 3.5, m); albedo += mix(c.rgb, pal * 0.8 * c.rgb / vec3(0.144, 0.102, 0.058), 0.7) * vMix.y; nPert += unpackN(twoScale(nForest, p, 3.5, m)) * vMix.y; }
+  if (vMix.z > 0.01) {
+    // Triplanar for rock.
+    vec3 bw = pow(abs(gn), vec3(4.0));
+    bw /= bw.x + bw.y + bw.z;
+    vec3 r = texture2D(tRock, vGroundPos.zy / 7.0).rgb * bw.x + texture2D(tRock, p / 7.0).rgb * bw.y + texture2D(tRock, vGroundPos.xy / 7.0).rgb * bw.z;
+    albedo += mix(r, vec3(0.2, 0.195, 0.185) * r / vec3(0.156, 0.107, 0.034), 0.75) * vMix.z;
+    nPert += unpackN(texture2D(nRock, p / 7.0)) * vMix.z * bw.y;
+  }
+  if (vMix.w > 0.01) { c = twoScale(tGravel, p, 2.5, m); albedo += c.rgb * vec3(0.85, 0.83, 0.8) * vMix.w; nPert += unpackN(twoScale(nGravel, p, 2.5, m)) * vMix.w; }
+  float flat_ = clamp(1.0 - (vMix.x + vMix.y + vMix.z + vMix.w), 0.0, 1.0);
+  albedo *= 1.0 + macro * 0.18;
+  diffuseColor.rgb = albedo + vColor.rgb * flat_;
+  gNormal = normalize(gn + vec3(nPert.x, 0.0, -nPert.y) * 0.8);
+`)
+      // Use only the flat colour path through vertex colours (handled above).
+      .replace('#include <color_fragment>', '')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+normal = normalize((viewMatrix * vec4(gNormal, 0.0)).xyz);`)
+  }
+  return mat
 }
 
 let detail: THREE.Texture | null = null
