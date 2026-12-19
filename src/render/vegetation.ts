@@ -2,16 +2,16 @@ import * as THREE from 'three'
 import { type TerrainGrid, TerrainModel, LAKE } from '../world/terrain.ts'
 import { type RoadSamples, LAKE_LEVEL, STRETCHES } from '../world/road.ts'
 import { Simplex2, mulberry32, smoothstep } from '../world/noise.ts'
-import { type Model, instance } from './models.ts'
+import { instance } from './models.ts'
+import { CARD_KINDS, cardGeometry } from './treeCards.ts'
 
-const KINDS = ['conifer_0', 'conifer_1', 'conifer_2', 'birch_0', 'birch_1']
 
 /**
- * Instanced spruces and birches from the Blender models, densest along the
+ * Instanced fir tree cards (see treeCards.ts), densest along the
  * forest climb, scattered through the meadows, thinning out above the
  * treeline.
  */
-export function buildTrees(grid: TerrainGrid, road: RoadSamples, models: Map<string, Model>, count = 9000): THREE.Group {
+export function buildTrees(grid: TerrainGrid, road: RoadSamples, cardMaterial: THREE.Material, count = 9000): THREE.Group {
   const group = new THREE.Group()
   const rand = mulberry32(7)
   const noise = new Simplex2(31)
@@ -19,8 +19,8 @@ export function buildTrees(grid: TerrainGrid, road: RoadSamples, models: Map<str
   const forestTo = STRETCHES[2].from * road.length
   const startY = road.y[0]
 
-  const lists: THREE.Matrix4[][] = KINDS.map(() => [])
-  const tints: THREE.Color[][] = KINDS.map(() => [])
+  const lists: THREE.Matrix4[][] = Array.from({ length: CARD_KINDS }, () => [])
+  const tints: THREE.Color[][] = Array.from({ length: CARD_KINDS }, () => [])
   let placed = 0
   const m = new THREE.Matrix4()
   const q = new THREE.Quaternion()
@@ -61,23 +61,23 @@ export function buildTrees(grid: TerrainGrid, road: RoadSamples, models: Map<str
     if (rand() > density) continue
     placed++
 
-    const conifer = rand() < 0.7 + (y - startY) / 600
-    const h = conifer ? 12 + rand() * 14 : 8 + rand() * 8
+    // Kind 0 is the tall dense fir, 1 the medium, 2 the sparse one; the
+    // sparse fir is commoner high up and at the forest edge.
+    const r = rand()
+    const kind = r < 0.42 ? 0 : r < 0.8 ? 1 : 2
+    const h = (kind === 0 ? 17 : 13) + rand() * (kind === 0 ? 9 : 8)
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand() * Math.PI * 2)
-    const w = h * (conifer ? 0.5 : 0.85) * (0.85 + rand() * 0.3)
-    m.compose(new THREE.Vector3(x, y - 0.25, z), q, new THREE.Vector3(w, h, w * (0.85 + rand() * 0.3)))
-    // Per-tree tint multiplies the model's own vertex colours: small shifts only.
-    const l = 0.8 + rand() * 0.35
-    const c = new THREE.Color(l * (0.92 + rand() * 0.12), l, l * (0.9 + rand() * 0.1))
-    const kind = conifer ? Math.floor(rand() * 3) : 3 + Math.floor(rand() * 2)
+    const w = h * (0.9 + rand() * 0.2)
+    m.compose(new THREE.Vector3(x, y - 0.15, z), q, new THREE.Vector3(w, h, w))
+    // Per-tree tint: small shifts in brightness and warmth.
+    const l = 0.85 + rand() * 0.3
+    const c = new THREE.Color(l * (0.95 + rand() * 0.1), l, l * (0.92 + rand() * 0.08))
     lists[kind].push(m.clone())
     tints[kind].push(c)
   }
 
-  KINDS.forEach((name, k) => {
-    const model = models.get(name)
-    if (!model) throw new Error(`Missing tree model ${name}`)
-    group.add(instance(model, lists[k], { colors: tints[k] }))
-  })
+  for (let k = 0; k < CARD_KINDS; k++) {
+    group.add(instance([{ geometry: cardGeometry(k), material: cardMaterial }], lists[k], { colors: tints[k] }))
+  }
   return group
 }

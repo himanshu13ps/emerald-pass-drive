@@ -18,9 +18,9 @@ export interface Quality {
 }
 
 export const QUALITY: Record<QualityName, Quality> = {
-  low: { name: 'low', cascades: 2, shadowMapSize: 1024, shadowFar: 600, trees: 2500, rocks: 600, grass: 0, ao: 'off', smaaHigh: false, maxPixelRatio: 1 },
-  medium: { name: 'medium', cascades: 3, shadowMapSize: 2048, shadowFar: 1200, trees: 5000, rocks: 1200, grass: 5000, ao: 'half', smaaHigh: false, maxPixelRatio: 1 },
-  high: { name: 'high', cascades: 4, shadowMapSize: 2048, shadowFar: 2000, trees: 9000, rocks: 2200, grass: 9000, ao: 'full', smaaHigh: true, maxPixelRatio: 1.5 },
+  low: { name: 'low', cascades: 2, shadowMapSize: 1024, shadowFar: 600, trees: 4000, rocks: 600, grass: 0, ao: 'off', smaaHigh: false, maxPixelRatio: 1 },
+  medium: { name: 'medium', cascades: 3, shadowMapSize: 2048, shadowFar: 1200, trees: 7000, rocks: 1200, grass: 5000, ao: 'half', smaaHigh: false, maxPixelRatio: 1 },
+  high: { name: 'high', cascades: 4, shadowMapSize: 2048, shadowFar: 2000, trees: 12000, rocks: 2200, grass: 9000, ao: 'full', smaaHigh: true, maxPixelRatio: 1.5 },
 }
 
 export function pickQuality(params: URLSearchParams): Quality {

@@ -12,6 +12,7 @@ import { buildProps } from './render/props.ts'
 import { buildGrass } from './render/grass.ts'
 import { loadModels } from './render/models.ts'
 import { loadGroundTextures } from './render/textures.ts'
+import { loadTreeCardMaterial, setTreeWind } from './render/treeCards.ts'
 import { setupEnvironment, sunDirection, createSun, setupCsmMaterials } from './render/environment.ts'
 import { installHaze } from './render/haze.ts'
 import { createPost } from './render/post.ts'
@@ -81,10 +82,10 @@ async function main() {
   scene.add(buildRoadMesh(road, ground))
   const water = buildWater(light.sunDir, true)
   scene.add(water)
-  const [trees, props] = await Promise.all([loadModels('trees.glb'), Promise.all(
+  const [cards, props] = await Promise.all([loadTreeCardMaterial(), Promise.all(
     ['guardrail.glb', 'wall.glb', 'sign.glb', 'gantry.glb', 'rocks.glb'].map(loadModels),
   )])
-  scene.add(buildTrees(near, road, trees, quality.trees))
+  scene.add(buildTrees(near, road, cards, quality.trees))
   scene.add(buildProps(road, near, new Map(props.flatMap((m) => [...m])), quality.rocks))
   const grass = quality.grass > 0 ? buildGrass(near, road.y[0], quality.grass) : null
   if (grass) scene.add(grass.group)
@@ -177,6 +178,7 @@ async function main() {
     water.material.uniforms.time.value += dt * 0.6
     clock += dt
     grass?.update(rig.camera, clock)
+    setTreeWind(clock)
     post.composer.render(dt)
   }
 
