@@ -44,7 +44,9 @@ function waveNormals(size = 256): THREE.DataTexture {
 
 export function buildWater(sunDir: THREE.Vector3, fog: boolean): Water {
   const geo = new THREE.CircleGeometry(1, 96)
-  geo.scale(LAKE.rx * 1.45, LAKE.rz * 1.45, 1)
+  // The basin's shore is near e = 1.1 all round; the road dips below the lake
+  // level only outside e = 1.3, so the water must stop short of that.
+  geo.scale(LAKE.rx * 1.22, LAKE.rz * 1.22, 1)
   const water = new Water(geo, {
     textureWidth: 1024,
     textureHeight: 1024,

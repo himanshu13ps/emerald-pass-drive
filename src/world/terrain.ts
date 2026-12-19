@@ -88,6 +88,11 @@ export class TerrainModel {
     const ex = (px - LAKE.cx) / LAKE.rx
     const ez = (pz - LAKE.cz) / LAKE.rz
     const e = Math.sqrt(ex * ex + ez * ez) + n.fbm(px / 90, pz / 90, 2) * 0.08
+    if (e < 1.75) {
+      // A low rim keeps the water in its basin where the valley floor outside
+      // is lower than the lake, as it is where the road climbs up to it.
+      h = Math.max(h, lerp(LAKE_LEVEL + 1.4, h, smoothstep(1.3, 1.75, e)))
+    }
     if (e < 1.6) {
       const shore = 1 - smoothstep(0.85, 1.35, e)
       const bed = LAKE_LEVEL - LAKE.depth * (1 - smoothstep(0, 1, e)) - 0.6

@@ -9,7 +9,7 @@ export interface Quality {
   shadowFar: number
   trees: number
   rocks: number
-  /** Grass clumps in the near ring (the far ring gets 1.6x as many); 0 turns grass off. */
+  /** Grass clumps in the near ring (the far ring gets 1.5x as many); 0 turns grass off. */
   grass: number
   ao: 'off' | 'half' | 'full'
   smaaHigh: boolean
@@ -19,8 +19,8 @@ export interface Quality {
 
 export const QUALITY: Record<QualityName, Quality> = {
   low: { name: 'low', cascades: 2, shadowMapSize: 1024, shadowFar: 600, trees: 4000, rocks: 600, grass: 0, ao: 'off', smaaHigh: false, maxPixelRatio: 1 },
-  medium: { name: 'medium', cascades: 3, shadowMapSize: 2048, shadowFar: 1200, trees: 7000, rocks: 1200, grass: 5000, ao: 'half', smaaHigh: false, maxPixelRatio: 1 },
-  high: { name: 'high', cascades: 4, shadowMapSize: 2048, shadowFar: 2000, trees: 12000, rocks: 2200, grass: 9000, ao: 'full', smaaHigh: true, maxPixelRatio: 1.5 },
+  medium: { name: 'medium', cascades: 3, shadowMapSize: 2048, shadowFar: 1200, trees: 7000, rocks: 1200, grass: 11000, ao: 'half', smaaHigh: false, maxPixelRatio: 1 },
+  high: { name: 'high', cascades: 4, shadowMapSize: 2048, shadowFar: 2000, trees: 12000, rocks: 2200, grass: 18000, ao: 'full', smaaHigh: true, maxPixelRatio: 1.5 },
 }
 
 export function pickQuality(params: URLSearchParams): Quality {

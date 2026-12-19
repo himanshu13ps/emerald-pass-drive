@@ -12,14 +12,20 @@ import { Simplex2, mulberry32, smoothstep } from '../world/noise.ts'
  */
 
 /**
- * Two rings of grass. The near ring is small, dense and detailed; the far
- * ring is wide with a few single-segment blades per clump. Both are centred
- * ahead of the camera, since grass behind it is never seen.
+ * Two rings of grass, both centred ahead of the camera since grass behind it
+ * is never seen. The near ring is dense with curved blades; it thins out
+ * gradually with distance until it matches the far ring's density, and the
+ * far ring fades in over the same band, so there is no visible edge. Clumps
+ * drop out one by one (each has its own threshold) and grow in over a short
+ * distance rather than popping.
  */
 interface Tier {
   tile: number
   blades: number
   segs: number
+  /** Full density out to the first radius, thinning to `thin` by the second (m). */
+  thinFrom: [number, number]
+  thin: number
   /** Fade in from this radius to the next (m); 0, 0 for no inner hole. */
   inner: [number, number]
   /** Fade out between these radii (m). */
@@ -28,8 +34,10 @@ interface Tier {
   /** How far ahead of the camera the tile is centred (m). */
   ahead: number
 }
-const NEAR: Tier = { tile: 44, blades: 12, segs: 3, inner: [0, 0], outer: [15, 21], size: 0.5, ahead: 7 }
-const FAR: Tier = { tile: 120, blades: 5, segs: 1, inner: [15, 21], outer: [42, 58], size: 0.55, ahead: 34 }
+const NEAR: Tier = { tile: 76, blades: 10, segs: 2, thinFrom: [10, 32], thin: 0.15, inner: [0, 0], outer: [30, 37], size: 0.5, ahead: 14 }
+const FAR: Tier = { tile: 170, blades: 6, segs: 1, thinFrom: [45, 80], thin: 0, inner: [24, 36], outer: [70, 82], size: 0.55, ahead: 60 }
+/** Far-ring clumps per near-ring clump. */
+const FAR_RATIO = 1.5
 
 /** Height in R, grass density in G, one texel per terrain grid point. */
 function fieldTexture(grid: TerrainGrid, startY: number): THREE.DataTexture {
@@ -197,8 +205,10 @@ vec2 fieldAt(vec2 p) {
   vec2 wp = center + mod(aOffset.xy - center + ${(TILE / 2).toFixed(1)}, ${TILE.toFixed(1)}) - ${(TILE / 2).toFixed(1)};
   vec2 fld = fieldAt(wp);
   float dist = length(wp - uCam);
-  float keep = step(aOffset.w, fld.y) * (1.0 - smoothstep(${tier.outer[0].toFixed(1)}, ${tier.outer[1].toFixed(1)}, dist));
-  ${tier.inner[1] > 0 ? `keep *= smoothstep(${tier.inner[0].toFixed(1)}, ${tier.inner[1].toFixed(1)}, dist);` : ''}
+  float fade = mix(1.0, ${tier.thin.toFixed(2)}, smoothstep(${tier.thinFrom[0].toFixed(1)}, ${tier.thinFrom[1].toFixed(1)}, dist));
+  fade *= 1.0 - smoothstep(${tier.outer[0].toFixed(1)}, ${tier.outer[1].toFixed(1)}, dist);
+  ${tier.inner[1] > 0 ? `fade *= smoothstep(${tier.inner[0].toFixed(1)}, ${tier.inner[1].toFixed(1)}, dist);` : ''}
+  float keep = clamp((fld.y * fade - aOffset.w) * 14.0, 0.0, 1.0);
   float scale = keep * (0.55 + 0.9 * fract(aOffset.w * 17.13)) * ${flower ? (tier.size * 1.4).toFixed(2) : tier.size.toFixed(2)};
   float ca = cos(aOffset.z), sa = sin(aOffset.z);
   vec3 transformed = vec3(ca * position.x - sa * position.z, position.y, sa * position.x + ca * position.z) * scale;
@@ -218,9 +228,9 @@ vec2 fieldAt(vec2 p) {
   }
   // `count` is the near ring; the far ring is spread thinner over more ground.
   make(count, 101, false, NEAR)
-  make(Math.round(count * 0.12), 202, true, NEAR)
-  make(Math.round(count * 1.6), 303, false, FAR)
-  make(Math.round(count * 0.15), 404, true, FAR)
+  make(Math.round(count * 0.1), 202, true, NEAR)
+  make(Math.round(count * FAR_RATIO), 303, false, FAR)
+  make(Math.round(count * FAR_RATIO * 0.1), 404, true, FAR)
 
   const look = new THREE.Vector3()
   return {
