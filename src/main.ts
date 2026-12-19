@@ -21,6 +21,8 @@ import { CarMesh } from './render/carMesh.ts'
 import { Input } from './game/input.ts'
 import { CameraRig } from './game/cameras.ts'
 import { pickQuality, ResolutionGovernor } from './game/quality.ts'
+import { CarAudio } from './game/audio.ts'
+import { TyreSmoke } from './render/smoke.ts'
 
 const params = new URLSearchParams(location.search)
 const status = document.getElementById('status')!
@@ -91,6 +93,12 @@ async function main() {
   if (grass) scene.add(grass.group)
   const carMesh = await CarMesh.create(car)
   scene.add(carMesh.root)
+  const smoke = new TyreSmoke()
+  scene.add(smoke.points)
+  const audio = new CarAudio()
+  const contacts = [new THREE.Vector3(), new THREE.Vector3()]
+  const carVel = new THREE.Vector3()
+  let lastThrottle = 0
 
   const rig = new CameraRig(car, near)
   const post = createPost(renderer, scene, rig.camera, quality)
@@ -133,6 +141,8 @@ async function main() {
     if (code === 'KeyC') rig.next()
     if (code === 'KeyP') autopilot = autopilot ? null : new Autopilot(road, 80)
     if (code === 'KeyH') hud.classList.toggle('hidden')
+    if (code === 'KeyT') { car.assists.tcs = !car.assists.tcs; car.assists.abs = car.assists.tcs }
+    if (code === 'KeyM') audio.setMuted(!audio.muted)
   }
   addEventListener('resize', () => {
     renderer.setSize(innerWidth, innerHeight)
@@ -140,6 +150,7 @@ async function main() {
     rig.camera.aspect = innerWidth / innerHeight
     rig.camera.updateProjectionMatrix()
     sun.updateFrustums()
+    smoke.resize()
   })
 
   status.remove()
@@ -160,6 +171,7 @@ async function main() {
       prevPos.copy(curPos)
       prevQuat.copy(curQuat)
       car.update(ctrl, STEP)
+      lastThrottle = ctrl.throttle
       world.step()
       snapshot()
       acc -= STEP
@@ -172,6 +184,16 @@ async function main() {
     // Fell off the world: put the car back on the road.
     if (p.y < road.y[roadIdx] - 25) placeAt(roadIdx)
     carMesh.sync(pose)
+    // Slide, wheelspin and locked brakes all make the tyres smoke and squeal.
+    const st = car.state
+    const kmhNow = Math.abs(st.speed) * 3.6
+    const slide = Math.min(1, Math.max(0, (st.slip - 0.12) / 0.25))
+    const scrub = Math.min(1, Math.max(slide, st.wheelspin * 2, st.locked && kmhNow > 10 ? 0.8 : 0))
+    const lv = car.body.linvel()
+    carVel.set(lv.x, lv.y, lv.z)
+    carMesh.rearContacts(contacts)
+    smoke.update(dt, contacts, scrub > 0.15 ? scrub : 0, carVel)
+    audio.update(st.rpm, lastThrottle, kmhNow, scrub)
     rig.update(dt, pose)
     if (Math.abs(rig.camera.fov - lastFov) > 0.5) { sun.updateFrustums(); lastFov = rig.camera.fov }
     sun.update()
@@ -220,6 +242,7 @@ function updateHud(road: RoadSamples, car: Car, idx: number, fps: number, detail
     `<div class="speed">${kmh.toFixed(0)}<span>km/h</span></div>` +
     `<div class="gear">${gear} · ${Math.round(car.state.rpm)} rpm</div>` +
     `<div class="where">${STRETCHES[stretchAt(road, along)].name} · ${(along / 1000).toFixed(2)} / ${(road.length / 1000).toFixed(2)} km</div>` +
+    `<div class="assist">${car.assists.tcs ? 'TCS · ABS on' : 'Assists off'}</div>` +
     (fps ? `<div class="fps">${fps.toFixed(0)} fps · ${detail}</div>` : '')
 }
 

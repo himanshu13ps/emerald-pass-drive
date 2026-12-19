@@ -80,6 +80,17 @@ export class CarMesh {
     }
   }
 
+  /** World positions where the rear tyres meet the ground (for smoke). */
+  rearContacts(out: THREE.Vector3[]): void {
+    const r = this.car.spec.wheelRadius
+    for (let k = 0; k < 2; k++) {
+      const w = this.wheels[2 + k]
+      out[k].set(0, -r, 0)
+      // Contact point straight below the hub in the car's frame.
+      out[k].applyQuaternion(this.root.quaternion).add(w.getWorldPosition(new THREE.Vector3()))
+    }
+  }
+
   /** Places the mesh at the given (interpolated) pose and updates the wheels. */
   sync(pose: { position: THREE.Vector3; quaternion: THREE.Quaternion }): void {
     this.root.position.copy(pose.position)

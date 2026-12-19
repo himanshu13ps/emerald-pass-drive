@@ -54,6 +54,19 @@ export interface CarState {
   wheelContact: boolean[]
   /** Brake pedal after lag, 0..1, for the brake lights. */
   braking: number
+  /** Rear-axle slip angle (rad): how far the car is sliding sideways. */
+  slip: number
+  /** How far drive force exceeds rear grip (0 = none): wheelspin. */
+  wheelspin: number
+  /** True while the brakes are locked (ABS off, hard braking). */
+  locked: boolean
+}
+
+export interface Assists {
+  /** Traction control: caps drive force at what the rear tyres can take. */
+  tcs: boolean
+  /** Anti-lock brakes: keeps braking just below lock-up so steering works. */
+  abs: boolean
 }
 
 // Lateral grip builds more gently than Rapier's default: less twitchy turn-in.
@@ -66,7 +79,8 @@ export class Car {
   readonly body: RAPIER.RigidBody
   readonly controller: RAPIER.DynamicRayCastVehicleController
   readonly spec: CarSpec
-  state: CarState = { speed: 0, rpm: 900, gear: 1, wheelContact: [false, false, false, false], braking: 0 }
+  state: CarState = { speed: 0, rpm: 900, gear: 1, wheelContact: [false, false, false, false], braking: 0, slip: 0, wheelspin: 0, locked: false }
+  assists: Assists = { tcs: true, abs: true }
   private steerNow = 0
   private shiftTimer = 0
   /** Throttle and brake after engine and hydraulic lag. */
@@ -195,7 +209,18 @@ export class Car {
     }
     // Rear-wheel drive. With our axle (-1, 0, 0), Rapier's positive engine
     // force pushes toward +z (backward), so the sign is flipped here.
-    const perWheel = -drive / 2
+    // Grip available at each rear tyre, from last step's load.
+    let perWheel = -drive / 2
+    const grip = (i: number) => (c.wheelSuspensionForce(i) ?? 0) * (c.wheelFrictionSlip(i) ?? 2)
+    const cap = Math.min(grip(2), grip(3))
+    // No load (wheels in the air) means no meaningful grip figure.
+    const loaded = cap > 500
+    st.wheelspin = loaded ? Math.min(1, Math.max(0, Math.abs(perWheel) / cap - 0.95)) : 0
+    if (this.assists.tcs && loaded && Math.abs(perWheel) > cap * 0.9) {
+      perWheel = Math.sign(perWheel) * cap * 0.9
+      st.wheelspin = 0
+    }
+    if (st.wheelspin > 0) st.rpm = Math.min(s.redline, st.rpm + st.wheelspin * 1800)
     c.setWheelEngineForce(0, 0)
     c.setWheelEngineForce(1, 0)
     c.setWheelEngineForce(2, perWheel)
@@ -205,6 +230,11 @@ export class Car {
     let brake = 0
     if (input.brake > 0 && st.gear > 0) brake = input.brake * s.brakeForce
     if (st.gear < 0 && input.brake > 0 && speed < -0.5) brake = input.brake * s.brakeForce
+    // Without ABS a hard stamp locks the wheels: more stopping force but the
+    // fronts lose their side grip, so the car ploughs on instead of turning.
+    st.locked = !this.assists.abs && input.brake > 0.8 && Math.abs(speed) > 3
+    if (this.assists.abs) brake *= 0.92
+    else if (st.locked) brake *= 1.15
     // Engine braking and rolling resistance when coasting.
     const coast = input.throttle < 0.05 && input.brake < 0.05 ? 1.2 : 0
     for (let i = 0; i < 4; i++) {
@@ -212,12 +242,29 @@ export class Car {
       c.setWheelBrake(i, (brake * (i < 2 ? 0.6 : 0.4) * 2) + coast + hb)
     }
     // Handbrake loosens rear grip so the car can rotate in hairpins.
-    c.setWheelSideFrictionStiffness(2, input.handbrake ? 0.45 : SIDE_GRIP_REAR)
-    c.setWheelSideFrictionStiffness(3, input.handbrake ? 0.45 : SIDE_GRIP_REAR)
+    c.setWheelSideFrictionStiffness(0, st.locked ? 0.3 : SIDE_GRIP_FRONT)
+    c.setWheelSideFrictionStiffness(1, st.locked ? 0.3 : SIDE_GRIP_FRONT)
+    c.setWheelSideFrictionStiffness(2, input.handbrake ? 0.45 : st.locked ? 0.4 : SIDE_GRIP_REAR)
+    c.setWheelSideFrictionStiffness(3, input.handbrake ? 0.45 : st.locked ? 0.4 : SIDE_GRIP_REAR)
 
     c.updateVehicle(dt)
     st.speed = speed
     st.braking = st.gear < 0 ? 0 : input.brake
     for (let i = 0; i < 4; i++) st.wheelContact[i] = c.wheelIsInContact(i)
+    // Sideways slide at the rear axle: velocity there, split into forward and right.
+    const w = this.body.angvel()
+    const q = this.body.rotation()
+    const rz = s.wheelBase / 2
+    // Rear axle offset (0, 0, rz) rotated into the world.
+    const ox = 2 * (q.x * q.z + q.w * q.y) * rz
+    const oy = 2 * (q.y * q.z - q.w * q.x) * rz
+    const oz = (1 - 2 * (q.x * q.x + q.y * q.y)) * rz
+    const vx = v.x + w.y * oz - w.z * oy
+    const vz = v.z + w.x * oy - w.y * ox
+    const rightX = -f[2], rightZ = f[0]
+    const fwd = vx * f[0] + vz * f[2]
+    const lat = vx * rightX + vz * rightZ
+    const grounded = st.wheelContact[2] || st.wheelContact[3]
+    st.slip = grounded ? Math.atan2(Math.abs(lat), Math.max(Math.abs(fwd), 2)) : 0
   }
 }

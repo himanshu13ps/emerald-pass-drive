@@ -10,7 +10,7 @@ canvas { display: block; }
 #hud.hidden { display: none; }
 #hud .speed { font-size: 46px; font-weight: 700; line-height: 1; }
 #hud .speed span { font-size: 14px; font-weight: 500; margin-left: 6px; opacity: 0.8; }
-#hud .gear, #hud .where, #hud .fps { font-size: 13px; opacity: 0.85; margin-top: 4px; }
+#hud .gear, #hud .where, #hud .fps, #hud .assist { font-size: 13px; opacity: 0.85; margin-top: 4px; }
 #help {
   position: fixed; left: 20px; bottom: 18px; font-size: 12px; line-height: 1.6;
   opacity: 0.75; text-shadow: 0 1px 3px #000a; pointer-events: none;
